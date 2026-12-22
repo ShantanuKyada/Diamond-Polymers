@@ -176,6 +176,7 @@ class StatusChip extends StatelessWidget {
         'MAINTENANCE' => (AppTheme.low, 'Maintenance'),
         'INACTIVE' => (AppTheme.neutral, 'Inactive'),
         'REUSABLE' => (AppTheme.good, 'Reusable'),
+        'CANCELLED' => (AppTheme.critical, 'Cancelled'),
         'PRESENT' => (AppTheme.good, 'Present'),
         'ABSENT' => (AppTheme.critical, 'Absent'),
         'PAID_LEAVE' => (AppTheme.neutral, 'Paid leave'),

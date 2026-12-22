@@ -9,6 +9,8 @@ import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../cancelling/domain/cancellation.dart';
+import '../../cancelling/presentation/cancel_entry.dart';
 import '../../dashboard/data/dashboard_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
@@ -55,8 +57,9 @@ class WastageScreen extends ConsumerWidget {
             }
 
             final today = Fmt.isoDate(ref.watch(todayProvider));
-            final todays =
-                rows.where((r) => Fmt.isoDate(r.entryDate) == today).toList();
+            final todays = rows.live
+                .where((r) => Fmt.isoDate(r.entryDate) == today)
+                .toList();
 
             double sum(Iterable<WastageEntry> items) =>
                 items.fold<double>(0, (total, e) => total + e.quantity);
@@ -106,15 +109,37 @@ class WastageScreen extends ConsumerWidget {
   }
 }
 
-class _WastageTile extends StatelessWidget {
+class _WastageTile extends ConsumerWidget {
   const _WastageTile({required this.entry});
 
   final WastageEntry entry;
 
+  void _cancel(BuildContext context, WidgetRef ref) {
+    final amount = Fmt.qtyWithUnit(entry.quantity, entry.unit);
+    final effects = [
+      if (entry.source == WastageSource.rawMaterialLoss)
+        '$amount goes back into stock.',
+      if (entry.reusable) '$amount comes off what was collected for reuse.',
+    ];
+    cancelEntry(
+      context,
+      ref,
+      kind: EntryKind.wastage,
+      id: entry.id,
+      entry: '${entry.materialName} · $amount',
+      details: '${entry.source.label} · ${Fmt.relativeDay(entry.entryDate)}',
+      effect: effects.isEmpty ? null : effects.join(' '),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final cancellation = entry.cancellation;
+    final name =
+        theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600);
+    final figure = AppTheme.numeric(context, size: 17);
 
     final where = [
       if (entry.machineName != null) entry.machineName!,
@@ -123,7 +148,7 @@ class _WastageTile extends StatelessWidget {
     ].join(' · ');
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: EdgeInsets.fromLTRB(16, 12, cancellation == null ? 4 : 16, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -136,8 +161,9 @@ class _WastageTile extends StatelessWidget {
                     Flexible(
                       child: Text(
                         entry.materialName,
-                        style: theme.textTheme.bodyLarge
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                        style: cancellation == null
+                            ? name
+                            : cancelledStyle(context, name),
                       ),
                     ),
                     if (entry.reusable) ...[
@@ -163,6 +189,7 @@ class _WastageTile extends StatelessWidget {
                         ?.copyWith(color: scheme.outline),
                   ),
                 ],
+                if (cancellation != null) CancelledNote(cancellation),
               ],
             ),
           ),
@@ -172,7 +199,9 @@ class _WastageTile extends StatelessWidget {
             children: [
               Text(
                 Fmt.quantity(entry.quantity),
-                style: AppTheme.numeric(context, size: 17),
+                style: cancellation == null
+                    ? figure
+                    : cancelledStyle(context, figure),
               ),
               Text(
                 entry.unit,
@@ -187,6 +216,8 @@ class _WastageTile extends StatelessWidget {
               ),
             ],
           ),
+          if (cancellation == null)
+            EntryMenu(onCancel: () => _cancel(context, ref)),
         ],
       ),
     );

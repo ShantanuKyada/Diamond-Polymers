@@ -187,6 +187,35 @@ void main() {
     });
   });
 
+  test('DP014 says what to cancel first (A52)', () {
+    const raised = PostgrestException(
+      message: 'Production was recorded from this material. Cancel that '
+          'production entry first.',
+      code: 'DP014',
+      details: '{"production_entries":1}',
+    );
+
+    final mapped = ErrorMapper.map(raised);
+
+    expect(mapped.kind, AppErrorKind.conflict);
+    expect(mapped.message, raised.message);
+    expect(mapped.isRetryable, isFalse);
+  });
+
+  test('an app newer than its database says so, and not "try again"', () {
+    for (final code in ['PGRST202', 'PGRST205', '42883', '42P01']) {
+      final mapped = ErrorMapper.map(PostgrestException(
+        message: 'Could not find the function public.cancel_entry',
+        code: code,
+      ));
+
+      expect(mapped.kind, AppErrorKind.notConfigured);
+      expect(mapped.message, contains('database update'));
+      expect(mapped.message, isNot(contains('cancel_entry')));
+      expect(mapped.isRetryable, isFalse);
+    }
+  });
+
   group('authentication', () {
     test('bad credentials produce a specific, non-technical message', () {
       final mapped = ErrorMapper.map(

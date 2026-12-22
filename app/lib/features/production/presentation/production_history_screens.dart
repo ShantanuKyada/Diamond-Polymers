@@ -5,12 +5,15 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../cancelling/domain/cancellation.dart';
+import '../../cancelling/presentation/cancel_entry.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
 import '../../masters/presentation/widgets/master_scaffold.dart';
 import '../data/production_repository.dart';
 import '../domain/production.dart';
 import '../../../core/widgets/responsive.dart';
+import 'material_entries_tab.dart';
 
 /// My Entries — the operator's own history (§29).
 ///
@@ -68,8 +71,17 @@ class ProductionRecordsScreen extends ConsumerStatefulWidget {
 }
 
 class _ProductionRecordsScreenState
-    extends ConsumerState<ProductionRecordsScreen> {
+    extends ConsumerState<ProductionRecordsScreen>
+    with SingleTickerProviderStateMixin {
   ProductionFilter _filter = const ProductionFilter();
+  late final _tabs = TabController(length: 2, vsync: this)
+    ..addListener(() => setState(() {}));
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -83,63 +95,78 @@ class _ProductionRecordsScreenState
       appBar: AppBar(
         title: const Text('Production'),
         actions: [
-          IconButton(
-            tooltip: 'Filter',
-            onPressed: _openFilters,
-            icon: Badge(
-              isLabelVisible: _filter.activeCount > 0,
-              label: Text('${_filter.activeCount}'),
-              child: const Icon(Icons.tune_rounded),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: PageBody(child: Column(
-        children: [
-          if (_filter.activeCount > 0)
-            _ActiveFilterBar(
-              filter: _filter,
-              onClear: () => setState(() => _filter = const ProductionFilter()),
-            ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () async =>
-                  ref.refresh(productionRecordsProvider(_filter).future),
-              child: AsyncView<List<ProductionEntry>>(
-                value: entries,
-                onRetry: () =>
-                    ref.invalidate(productionRecordsProvider(_filter)),
-                builder: (context, rows) {
-                  if (rows.isEmpty) {
-                    return ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        const SizedBox(height: 120),
-                        EmptyView(
-                          message: _filter.isEmpty
-                              ? 'No production has been recorded yet.'
-                              : 'No entries match these filters.',
-                          icon: Icons.factory_outlined,
-                          action: _filter.isEmpty
-                              ? null
-                              : OutlinedButton(
-                                  onPressed: () => setState(
-                                      () => _filter = const ProductionFilter()),
-                                  child: const Text('Clear filters'),
-                                ),
-                        ),
-                      ],
-                    );
-                  }
-
-                  return _GroupedEntryList(rows: rows, showOperator: true);
-                },
+          // The filter is by pipe type and the like, which material has not got.
+          if (_tabs.index == 0)
+            IconButton(
+              tooltip: 'Filter',
+              onPressed: _openFilters,
+              icon: Badge(
+                isLabelVisible: _filter.activeCount > 0,
+                label: Text('${_filter.activeCount}'),
+                child: const Icon(Icons.tune_rounded),
               ),
             ),
-          ),
+          const SizedBox(width: 4),
         ],
-      )),
+        bottom: TabBar(
+          controller: _tabs,
+          tabs: const [FitTab('Bundles and bags'), FitTab('Material')],
+        ),
+      ),
+      body: PageBody(
+        child: TabBarView(
+          controller: _tabs,
+          children: [_production(entries), const MaterialEntriesTab()],
+        ),
+      ),
+    );
+  }
+
+  Widget _production(AsyncValue<List<ProductionEntry>> entries) {
+    return Column(
+      children: [
+        if (_filter.activeCount > 0)
+          _ActiveFilterBar(
+            filter: _filter,
+            onClear: () => setState(() => _filter = const ProductionFilter()),
+          ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: () async =>
+                ref.refresh(productionRecordsProvider(_filter).future),
+            child: AsyncView<List<ProductionEntry>>(
+              value: entries,
+              onRetry: () =>
+                  ref.invalidate(productionRecordsProvider(_filter)),
+              builder: (context, rows) {
+                if (rows.isEmpty) {
+                  return ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      const SizedBox(height: 120),
+                      EmptyView(
+                        message: _filter.isEmpty
+                            ? 'No production has been recorded yet.'
+                            : 'No entries match these filters.',
+                        icon: Icons.factory_outlined,
+                        action: _filter.isEmpty
+                            ? null
+                            : OutlinedButton(
+                                onPressed: () => setState(
+                                    () => _filter = const ProductionFilter()),
+                                child: const Text('Clear filters'),
+                              ),
+                      ),
+                    ],
+                  );
+                }
+
+                return _GroupedEntryList(rows: rows, showOperator: true);
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -219,8 +246,8 @@ class _GroupedEntryList extends StatelessWidget {
         final day = days[index - offset];
         final entries = byDay[day]!;
         final bundles =
-            entries.fold<int>(0, (sum, e) => sum + e.bundleQuantity);
-        final bags = entries.fold<int>(0, (sum, e) => sum + e.bagQuantity);
+            entries.live.fold<int>(0, (sum, e) => sum + e.bundleQuantity);
+        final bags = entries.live.fold<int>(0, (sum, e) => sum + e.bagQuantity);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -259,6 +286,7 @@ class _WeekSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final rows = this.rows.live.toList(growable: false);
     final bundles = rows.fold<int>(0, (sum, e) => sum + e.bundleQuantity);
     final bags = rows.fold<int>(0, (sum, e) => sum + e.bagQuantity);
     final used = rows.fold<double>(0, (sum, e) => sum + (e.wastageUsedKg ?? 0));
@@ -301,16 +329,39 @@ class _WeekSummary extends StatelessWidget {
   }
 }
 
-class _EntryTile extends StatelessWidget {
+class _EntryTile extends ConsumerWidget {
   const _EntryTile({required this.entry, required this.showOperator});
 
   final ProductionEntry entry;
+
+  /// The administrator's list: it names the operator and can cancel an entry.
   final bool showOperator;
 
+  void _cancel(BuildContext context, WidgetRef ref) {
+    final made = [
+      if (entry.bundleQuantity > 0) Fmt.bundles(entry.bundleQuantity),
+      if (entry.bagQuantity > 0) Fmt.bags(entry.bagQuantity),
+    ].join(' · ');
+    cancelEntry(
+      context,
+      ref,
+      kind: EntryKind.production,
+      id: entry.id,
+      entry: '${entry.product} · $made',
+      details: '${entry.machineName} · ${entry.shiftName} · '
+          '${entry.operatorName} · ${Fmt.relativeDay(entry.entryDate)}',
+      effect: '$made will come out of stock.',
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final cancellation = entry.cancellation;
+    final canCancel = showOperator && cancellation == null;
+    final name =
+        theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600);
 
     final context2 = [
       entry.machineName,
@@ -319,7 +370,7 @@ class _EntryTile extends StatelessWidget {
     ].join(' · ');
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: EdgeInsets.fromLTRB(16, 12, canCancel ? 4 : 16, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -329,8 +380,9 @@ class _EntryTile extends StatelessWidget {
               children: [
                 Text(
                   entry.product,
-                  style: theme.textTheme.bodyLarge
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: cancellation == null
+                      ? name
+                      : cancelledStyle(context, name),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -338,6 +390,7 @@ class _EntryTile extends StatelessWidget {
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
+                if (cancellation == null) ...[
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
@@ -360,6 +413,7 @@ class _EntryTile extends StatelessWidget {
                       ),
                   ],
                 ),
+                ],
                 if (entry.remarks != null && entry.remarks!.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -370,6 +424,7 @@ class _EntryTile extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (cancellation != null) CancelledNote(cancellation),
               ],
             ),
           ),
@@ -377,10 +432,18 @@ class _EntryTile extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              _Quantity(value: entry.bundleQuantity, unit: 'bundles'),
+              _Quantity(
+                value: entry.bundleQuantity,
+                unit: 'bundles',
+                cancelled: cancellation != null,
+              ),
               if (entry.bagQuantity > 0) ...[
                 const SizedBox(height: 4),
-                _Quantity(value: entry.bagQuantity, unit: 'bags'),
+                _Quantity(
+                  value: entry.bagQuantity,
+                  unit: 'bags',
+                  cancelled: cancellation != null,
+                ),
               ],
               const SizedBox(height: 4),
               Text(
@@ -390,6 +453,7 @@ class _EntryTile extends StatelessWidget {
               ),
             ],
           ),
+          if (canCancel) EntryMenu(onCancel: () => _cancel(context, ref)),
         ],
       ),
     );
@@ -397,10 +461,15 @@ class _EntryTile extends StatelessWidget {
 }
 
 class _Quantity extends StatelessWidget {
-  const _Quantity({required this.value, required this.unit});
+  const _Quantity({
+    required this.value,
+    required this.unit,
+    required this.cancelled,
+  });
 
   final int value;
   final String unit;
+  final bool cancelled;
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +477,9 @@ class _Quantity extends StatelessWidget {
     return Text.rich(
       TextSpan(
         text: Fmt.count(value),
-        style: AppTheme.numeric(context, size: 17),
+        style: cancelled
+            ? cancelledStyle(context, AppTheme.numeric(context, size: 17))
+            : AppTheme.numeric(context, size: 17),
         children: [
           TextSpan(
             text: ' $unit',

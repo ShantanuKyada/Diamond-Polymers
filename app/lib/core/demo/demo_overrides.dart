@@ -6,6 +6,7 @@ import '../utils/clock.dart';
 import '../../features/auth/data/auth_repository.dart';
 import '../../features/auth/presentation/session_controller.dart';
 import '../../features/dashboard/data/dashboard_repository.dart';
+import '../../features/cancelling/data/cancel_repository.dart';
 import '../../features/dispatch/data/dispatch_repository.dart';
 import '../../features/inventory/data/inventory_repository.dart';
 import '../../features/masters/data/masters_repository.dart';
@@ -98,6 +99,12 @@ ProviderScope _scope(
         (ref) {
           ref.watch(signedInIdProvider);
           return DemoProductionRepository(store);
+        },
+      ),
+      cancelRepositoryProvider.overrideWith(
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoCancelRepository(store);
         },
       ),
       dispatchRepositoryProvider.overrideWith(

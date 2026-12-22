@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/presentation/session_controller.dart';
+import '../../features/cancelling/data/cancel_repository.dart';
 import '../../features/dashboard/data/dashboard_repository.dart';
 import '../../features/dispatch/data/dispatch_repository.dart';
 import '../../features/inventory/data/inventory_repository.dart';
@@ -24,6 +25,7 @@ import '../../features/wastage/data/wastage_repository.dart';
 /// Call from the root widget's build.
 void followSignedInPerson(WidgetRef ref) {
   ref
+    ..listen(cancelRepositoryProvider, (_, _) {})
     ..listen(dashboardRepositoryProvider, (_, _) {})
     ..listen(dispatchRepositoryProvider, (_, _) {})
     ..listen(inventoryRepositoryProvider, (_, _) {})
@@ -52,6 +54,7 @@ void refreshAllData(WidgetRef ref) {
     ..invalidate(operatorDashboardProvider)
     ..invalidate(notificationsProvider)
     ..invalidate(machineBatchesProvider)
+    ..invalidate(materialEntriesProvider)
     ..invalidate(productionRecordsProvider)
     ..invalidate(myProductionProvider)
     ..invalidate(dispatchesProvider)
@@ -73,9 +76,19 @@ void refreshAfterEntry(WidgetRef ref) {
   invalidateStock(ref);
   ref
     ..invalidate(machineBatchesProvider)
+    ..invalidate(materialEntriesProvider)
     ..invalidate(adminDashboardProvider)
     ..invalidate(operatorDashboardProvider)
     ..invalidate(productionRecordsProvider)
     ..invalidate(myProductionProvider)
     ..invalidate(notificationsProvider);
+}
+
+/// The lists a cancelled entry changes: those above, and the two it may have
+/// been cancelled from (A52).
+void refreshAfterCancel(WidgetRef ref) {
+  refreshAfterEntry(ref);
+  ref
+    ..invalidate(dispatchesProvider)
+    ..invalidate(wastageEntriesProvider);
 }

@@ -100,6 +100,9 @@ class ErrorMapper {
     // rather than with validation because it is the same situation: the request
     // is well formed, there simply is not that much left to pay.
     'DP013': AppErrorKind.insufficientStock,
+    // A material entry that live production still points at (A52). The entry is
+    // fine; something else has to be cancelled before it.
+    'DP014': AppErrorKind.conflict,
   };
 
   static AppException map(Object error, [StackTrace? stackTrace]) {
@@ -141,6 +144,17 @@ class ErrorMapper {
           kind: AppErrorKind.authorization,
           message: "You don't have permission to do that.",
           technicalDetail: 'RLS denial',
+        );
+      }
+
+      // The app is newer than the database: a function or a list it asks for is
+      // not there yet. Retrying cannot help, so it does not say "try again".
+      if (const {'PGRST202', 'PGRST205', '42883', '42P01'}
+          .contains(error.code)) {
+        return AppException(
+          kind: AppErrorKind.notConfigured,
+          message: 'This needs a database update that has not been applied yet.',
+          technicalDetail: '${error.code}: ${error.message}',
         );
       }
 

@@ -1188,8 +1188,46 @@ contents of the entry (`AttemptKey`).
 **Less to read.** Explanations of how the system works were removed from the
 screens; they belong here. What is left says what to do.
 
-Not done: a saved entry still cannot be cancelled, and bag stock cannot be
-adjusted. Both need a new database function.
+Not done: bag stock cannot be adjusted. It needs a new database function.
+
+### A52. A saved entry can be cancelled, never deleted
+
+Until now a wrong entry stayed wrong: the stock could be adjusted beside it, and
+every production and dispatch figure went on counting it. `cancel_entry()`
+(migration 0025) covers the four things the floor records: material, production,
+dispatch and wastage.
+
+**The entry stays, marked.** Who, when and why are kept with it, and a reason is
+required. The lists show it struck through; an operator sees it in *My entries*
+with the reason. Everything that adds up leaves it out: day totals, dashboards,
+reports, the material balance and the yield of a batch.
+
+**The stock goes back by opposite movements**, linked to the ones they undo
+(`reverses_id`), each at most once. The ledgers stay append-only and still
+explain every balance.
+
+**Administrators only**, like every other correction to stock.
+
+**It is refused when it cannot be true:**
+
+| Cancelling | Refused when | Code |
+|---|---|---|
+| Material | live production was made from it; cancel that first | `DP014` |
+| Production | its goods are no longer all in stock | `DP002` |
+| Wastage | what was collected for reuse has been used | `DP003` |
+
+A dispatch can always be cancelled. Production cannot be recorded from a
+cancelled batch. For a wrong quantity whose goods have partly left, save the
+correct entry first and then cancel the wrong one; the refusal says so.
+
+There is no editing. A changed entry would need its own history to be trusted,
+and cancelling and recording again leaves that history by itself.
+
+**Production has a Material tab.** Material entries had no list anywhere, so a
+wrong one could not be found. It shows the newest hundred.
+
+`docs/17-applying-0025.md` applies it. Until then the app works as before and
+the cancel button answers that the database needs an update.
 
 ### Naming
 

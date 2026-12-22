@@ -1,6 +1,8 @@
 /// Production read models (§18, §20).
 library;
 
+import '../../cancelling/domain/cancellation.dart';
+
 double _toDouble(Object? value) => switch (value) {
       final num n => n.toDouble(),
       final String s => double.tryParse(s) ?? 0,
@@ -14,7 +16,7 @@ int _toInt(Object? value) => switch (value) {
     };
 
 /// One row of `v_production_entries`.
-class ProductionEntry {
+class ProductionEntry implements Cancellable {
   const ProductionEntry({
     required this.id,
     required this.entryDate,
@@ -34,6 +36,7 @@ class ProductionEntry {
     this.bagQuantity = 0,
     this.wastageUsed = false,
     this.wastageUsedKg,
+    this.cancellation,
   });
 
   final String id;
@@ -56,6 +59,9 @@ class ProductionEntry {
   /// Whether recycled material went into this run, and how much (A28).
   final bool wastageUsed;
   final double? wastageUsedKg;
+
+  @override
+  final Cancellation? cancellation;
 
   String get product => '$pipeTypeName · $pipeSizeName';
 
@@ -82,6 +88,7 @@ class ProductionEntry {
         wastageUsedKg: row['wastage_used_kg'] == null
             ? null
             : _toDouble(row['wastage_used_kg']),
+        cancellation: Cancellation.from(row),
       );
 }
 

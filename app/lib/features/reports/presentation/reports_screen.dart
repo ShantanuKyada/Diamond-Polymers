@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../cancelling/domain/cancellation.dart';
 import '../../dashboard/domain/dashboard_models.dart';
 import '../../dispatch/data/dispatch_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
@@ -72,7 +73,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               value: production,
               onRetry: () => ref.invalidate(productionRecordsProvider(filter)),
               builder: (context, entries) => _ProductionSection(
-                entries: entries,
+                entries: entries.live.toList(growable: false),
                 periodLabel: _periodLabel,
               ),
             ),
@@ -231,7 +232,7 @@ class _DispatchSection extends ConsumerWidget {
           value: dispatches,
           onRetry: () => ref.invalidate(dispatchesProvider),
           builder: (context, rows) {
-            final inPeriod = rows
+            final inPeriod = rows.live
                 .where((d) => !d.date.isBefore(from))
                 .toList(growable: false);
             final bundles =
@@ -298,7 +299,7 @@ class _WastageSection extends ConsumerWidget {
           onRetry: () => ref.invalidate(wastageEntriesProvider),
           builder: (context, rows) {
             final inPeriod =
-                rows.where((w) => !w.entryDate.isBefore(from)).toList();
+                rows.live.where((w) => !w.entryDate.isBefore(from)).toList();
 
             double sum(bool Function(WastageEntry) test) => inPeriod
                 .where(test)

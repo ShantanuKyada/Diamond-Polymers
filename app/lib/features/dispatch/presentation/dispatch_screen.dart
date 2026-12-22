@@ -9,6 +9,8 @@ import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../cancelling/domain/cancellation.dart';
+import '../../cancelling/presentation/cancel_entry.dart';
 import '../../dashboard/data/dashboard_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
@@ -56,8 +58,9 @@ class DispatchScreen extends ConsumerWidget {
             }
 
             final todayIso = Fmt.isoDate(ref.watch(todayProvider));
-            final today =
-                rows.where((d) => Fmt.isoDate(d.date) == todayIso).toList();
+            final today = rows.live
+                .where((d) => Fmt.isoDate(d.date) == todayIso)
+                .toList();
             final bundles = today.fold<int>(0, (sum, d) => sum + d.totalBundles);
             final bags = today.fold<int>(0, (sum, d) => sum + d.totalBags);
 
@@ -112,10 +115,30 @@ class _DispatchCard extends ConsumerWidget {
 
   final Dispatch dispatch;
 
+  void _cancel(BuildContext context, WidgetRef ref) {
+    final sent = _packed(dispatch.totalBundles, dispatch.totalBags);
+    cancelEntry(
+      context,
+      ref,
+      kind: EntryKind.dispatch,
+      id: dispatch.id,
+      entry: '${dispatch.customerName} · $sent',
+      details: [
+        Fmt.relativeDay(dispatch.date),
+        if (dispatch.vehicleNumber?.isNotEmpty ?? false) dispatch.vehicleNumber!,
+      ].join(' · '),
+      effect: '$sent will go back into stock.',
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final cancellation = dispatch.cancellation;
+    final name =
+        theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
+    final figure = AppTheme.numeric(context, size: 14);
 
     return Card(
       child: Padding(
@@ -132,8 +155,9 @@ class _DispatchCard extends ConsumerWidget {
                     children: [
                       Text(
                         dispatch.customerName,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                        style: cancellation == null
+                            ? name
+                            : cancelledStyle(context, name),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -183,14 +207,20 @@ class _DispatchCard extends ConsumerWidget {
                     Icon(Icons.circle, size: 6, color: scheme.outline),
                     const SizedBox(width: 10),
                     Expanded(child: Text(line.product)),
-                    Text(
-                      _packed(line.bundleQuantity, line.bagQuantity),
-                      style: AppTheme.numeric(context, size: 14),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _packed(line.bundleQuantity, line.bagQuantity),
+                        textAlign: TextAlign.end,
+                        style: cancellation == null
+                            ? figure
+                            : cancelledStyle(context, figure),
+                      ),
                     ),
                   ],
                 ),
               ),
-            if (dispatch.lines.length > 1) ...[
+            if (dispatch.lines.length > 1 && cancellation == null) ...[
               const SizedBox(height: 6),
               Align(
                 alignment: Alignment.centerRight,
@@ -211,15 +241,26 @@ class _DispatchCard extends ConsumerWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => showChallanOptions(context, ref, dispatch),
-                icon: const Icon(Icons.description_outlined, size: 18),
-                label: const Text('Challan'),
+            // No challan for goods that did not go.
+            if (cancellation != null)
+              CancelledNote(cancellation)
+            else ...[
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => showChallanOptions(context, ref, dispatch),
+                    icon: const Icon(Icons.description_outlined, size: 18),
+                    label: const Text('Challan'),
+                  ),
+                  EntryMenu(
+                    label: 'Cancel dispatch',
+                    onCancel: () => _cancel(context, ref),
+                  ),
+                ],
               ),
-            ),
+            ],
           ],
         ),
       ),

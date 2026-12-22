@@ -137,6 +137,8 @@ Future<bool> showEditSheet({
   required List<Widget> Function(void Function() rebuild) fields,
   required Future<void> Function() onSave,
   String saveLabel = 'Save',
+  String dismissLabel = 'Cancel',
+  bool destructive = false,
 }) async {
   final saved = await showAppSheet<bool>(
     context: context,
@@ -147,6 +149,8 @@ Future<bool> showEditSheet({
       fields: fields,
       onSave: onSave,
       saveLabel: saveLabel,
+      dismissLabel: dismissLabel,
+      destructive: destructive,
     ),
   );
   return saved ?? false;
@@ -158,12 +162,16 @@ class _EditSheet extends StatefulWidget {
     required this.fields,
     required this.onSave,
     required this.saveLabel,
+    required this.dismissLabel,
+    required this.destructive,
   });
 
   final String title;
   final List<Widget> Function(void Function() rebuild) fields;
   final Future<void> Function() onSave;
   final String saveLabel;
+  final String dismissLabel;
+  final bool destructive;
 
   @override
   State<_EditSheet> createState() => _EditSheetState();
@@ -265,6 +273,12 @@ class _EditSheetState extends State<_EditSheet> {
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: _busy ? null : _save,
+                style: widget.destructive
+                    ? FilledButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.error,
+                        foregroundColor: Theme.of(context).colorScheme.onError,
+                      )
+                    : null,
                 child: _busy
                     ? const SizedBox(
                         height: 20,
@@ -276,7 +290,7 @@ class _EditSheetState extends State<_EditSheet> {
               const SizedBox(height: 8),
               TextButton(
                 onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-                child: const Text('Cancel'),
+                child: Text(widget.dismissLabel),
               ),
             ],
           ),

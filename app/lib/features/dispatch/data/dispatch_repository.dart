@@ -5,6 +5,7 @@ import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
+import '../../cancelling/domain/cancellation.dart';
 
 /// Dispatch (§22, §23).
 ///
@@ -52,7 +53,7 @@ class DispatchLine {
 }
 
 /// A dispatch with its lines, rebuilt from the flat `v_dispatch_lines` rows.
-class Dispatch {
+class Dispatch implements Cancellable {
   const Dispatch({
     required this.id,
     required this.date,
@@ -62,6 +63,7 @@ class Dispatch {
     this.reference,
     this.vehicleNumber,
     this.remarks,
+    this.cancellation,
   });
 
   final String id;
@@ -72,6 +74,9 @@ class Dispatch {
   final String? reference;
   final String? vehicleNumber;
   final String? remarks;
+
+  @override
+  final Cancellation? cancellation;
 
   int get totalBundles =>
       lines.fold<int>(0, (sum, line) => sum + line.bundleQuantity);
@@ -97,6 +102,7 @@ class Dispatch {
         reference: head['reference'] as String?,
         vehicleNumber: head['vehicle_number'] as String?,
         remarks: head['remarks'] as String?,
+        cancellation: Cancellation.from(head),
         createdAt: DateTime.tryParse(head['created_at'] as String? ?? '') ??
             DateTime.now(),
         lines: [

@@ -164,7 +164,7 @@ check('the 0019 verify passes', Array.isArray(ver19) && ver19.every((r) => r.ok 
   Array.isArray(ver19) ? ver19.filter((r) => !r.ok).map((r) => r.check).join(', ') : ver19.error);
 
 // =============================================================================
-section('0020 … 0024 — profiles, types, roles, a retired setting, entry dates');
+section('0020 … 0025 — profiles, types, roles, entry dates, cancelling');
 
 for (const [mig, pre, ver] of [
   ['0020_worker_profiles_and_salary_payments.sql', '0020_preflight.sql', '0020_verify.sql'],
@@ -172,6 +172,7 @@ for (const [mig, pre, ver] of [
   ['0022_employee_roles_master.sql', '0022_preflight.sql', '0022_verify.sql'],
   ['0023_retire_unread_setting.sql', null, null],
   ['0024_entry_dates_and_wastage_access.sql', null, null],
+  ['0025_cancel_entries.sql', null, '0025_verify.sql'],
 ]) {
   const tag = mig.slice(0, 4);
   if (pre) {
@@ -300,14 +301,14 @@ check('the admin dashboard loads', dash === null, dash ?? '');
 // =============================================================================
 section('The same window, pasted in one go');
 
-// scripts/apply_0015_to_0024.sql is what somebody actually runs: the ten files
-// concatenated, because pasting ten of them one after another in a migration
+// scripts/apply_0015_to_0025.sql is what somebody actually runs: the eleven files
+// concatenated, because pasting eleven of them one after another in a migration
 // window is how one of them gets skipped. It has to land a 0014 database in
-// exactly the place the ten separate files do, and it has to survive being run
+// exactly the place the eleven separate files do, and it has to survive being run
 // twice, because somebody will re-run it to be sure.
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
 const MIG_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
-const combined = readFileSync(`${SCRIPTS}apply_0015_to_0024.sql`, 'utf8');
+const combined = readFileSync(`${SCRIPTS}apply_0015_to_0025.sql`, 'utf8');
 
 const MIGRATIONS = [
   '0015_packaging_shifts_access.sql', '0016_operator_material_entry.sql',
@@ -315,6 +316,7 @@ const MIGRATIONS = [
   '0019_simple_payroll.sql', '0020_worker_profiles_and_salary_payments.sql',
   '0021_employee_types_and_any_machine.sql', '0022_employee_roles_master.sql',
   '0023_retire_unread_setting.sql', '0024_entry_dates_and_wastage_access.sql',
+  '0025_cancel_entries.sql',
 ];
 
 // It is generated, so the first question is whether it is still made of what
@@ -351,7 +353,7 @@ const twice = await (async () => {
 })();
 check('and a second time, unharmed', twice === null, twice ?? '');
 
-// And leaves the database where the ten separate files left the first one.
+// And leaves the database where the eleven separate files left the first one.
 for (const [label, q] of AFTER_MIGRATION) {
   const b = Number((await fresh.query(q)).rows[0].n);
   check(`${label}: same as the step-by-step run`, stepByStep[label] === b,

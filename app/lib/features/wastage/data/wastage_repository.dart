@@ -5,6 +5,7 @@ import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
+import '../../cancelling/domain/cancellation.dart';
 
 /// Wastage (§24, §25).
 ///
@@ -35,7 +36,7 @@ double _toDouble(Object? value) => switch (value) {
       _ => 0,
     };
 
-class WastageEntry {
+class WastageEntry implements Cancellable {
   const WastageEntry({
     required this.id,
     required this.entryDate,
@@ -49,6 +50,7 @@ class WastageEntry {
     this.operatorName,
     this.shiftName,
     this.remarks,
+    this.cancellation,
   });
 
   final String id;
@@ -63,6 +65,9 @@ class WastageEntry {
   final String? operatorName;
   final String? shiftName;
   final String? remarks;
+
+  @override
+  final Cancellation? cancellation;
 
   factory WastageEntry.from(Map<String, dynamic> row) => WastageEntry(
         id: row['id'] as String? ?? '',
@@ -79,6 +84,7 @@ class WastageEntry {
         operatorName: row['operator_name'] as String?,
         shiftName: row['shift_name'] as String?,
         remarks: row['remarks'] as String?,
+        cancellation: Cancellation.from(row),
       );
 }
 

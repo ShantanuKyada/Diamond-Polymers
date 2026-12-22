@@ -204,10 +204,10 @@ In rough order of importance:
    `FilledButton.icon` — the `.icon` constructors only return the base type
    from 3.41 onwards. The code is fine; the toolchain is not. Check with
    `flutter --version` before trusting a local test run.
-2. **Apply 0015–0024 to the live Supabase project**, then build a live APK and
+2. **Apply 0015–0025 to the live Supabase project**, then build a live APK and
    walk through the new features against real data. **`docs/16-going-live.md`
    is the runbook** — database, credentials, APK and first sign-in, in order.
-   `supabase/scripts/apply_0015_to_0024.sql` is the whole window in one paste,
+   `supabase/scripts/apply_0015_to_0025.sql` is the whole window in one paste,
    rehearsed by `supabase/tests/go_live.test.mjs`.
 3. **Duplicate folder.** `Diamond-Polymers-main/Diamond-Polymers-main/` is an
    older copy of the app (before demo mode and the latest screens). It is not

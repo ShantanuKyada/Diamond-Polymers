@@ -73,7 +73,7 @@ jobs:
         run: npm install
 
       # Runs the real migrations against a real Postgres engine, in process.
-      # Among them go_live.test.mjs, which applies 0015 through 0024 to a
+      # Among them go_live.test.mjs, which applies 0015 through 0025 to a
       # database shaped like the live one and proves nothing is lost.
       - name: Database tests
         working-directory: supabase/tests

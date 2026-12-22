@@ -1,3 +1,5 @@
+import '../../features/cancelling/data/cancel_repository.dart';
+import '../../features/cancelling/domain/cancellation.dart';
 import '../../features/dispatch/data/dispatch_repository.dart';
 import '../../features/production/data/production_repository.dart';
 import '../../features/production/domain/production.dart';
@@ -91,6 +93,10 @@ class DemoProductionRepository implements ProductionRepository {
       if (batch == null) {
         throw _invalid('That material batch does not exist.');
       }
+      if (batch['cancelled_at'] != null) {
+        throw _invalid('That material entry was cancelled. Choose another '
+            'batch, or record the material again.');
+      }
       if (batch['machine_id'] != machineId) {
         throw _invalid(
             'That material batch was charged into a different machine.');
@@ -142,6 +148,7 @@ class DemoProductionRepository implements ProductionRepository {
 
       _store.productionEntries.add({
         'id': id,
+        'mixture_entry_id': mixtureEntryId,
         'entry_date': Fmt.isoDate(date),
         'machine_id': machineId,
         'operator_id': _store.signedInProfileId ?? DemoStore.raviId,
@@ -510,6 +517,154 @@ class DemoWastageRepository implements WastageRepository {
         .take(limit)
         .map(WastageEntry.from)
         .toList(growable: false));
+  }
+}
+
+// =============================================================================
+// Cancelling (A52)
+// =============================================================================
+
+class DemoCancelRepository implements CancelRepository {
+  DemoCancelRepository(this._store);
+
+  final DemoStore _store;
+
+  /// The checks `cancel_entry()` makes, in its order and its words.
+  @override
+  Future<void> cancel(EntryKind kind, String id, String reason) async {
+    return _latency(() {
+      if (!_store.signedInIsAdmin) {
+        throw const AppException(
+          kind: AppErrorKind.authorization,
+          message: 'This action requires an administrator account.',
+        );
+      }
+      if (reason.trim().isEmpty) throw _invalid('Give a reason for cancelling.');
+
+      final (table, key) = switch (kind) {
+        EntryKind.material => (_store.mixtures, 'mixture_entry_id'),
+        EntryKind.production => (_store.productionEntries, 'id'),
+        EntryKind.dispatch => (_store.dispatchRows, 'dispatch_id'),
+        EntryKind.wastage => (_store.wastageRows, 'id'),
+      };
+      final rows = table.where((r) => r[key] == id).toList(growable: false);
+      if (rows.isEmpty) throw _invalid('That entry does not exist.');
+      if (rows.first['cancelled_at'] != null) return;
+
+      switch (kind) {
+        case EntryKind.material:
+          _returnMaterial(rows.single);
+        case EntryKind.production:
+          _takeBackProduction(rows.single);
+        case EntryKind.dispatch:
+          rows.forEach(_returnGoods);
+        case EntryKind.wastage:
+          _undoWastage(rows.single);
+      }
+
+      for (final row in rows) {
+        row['cancelled_at'] = DateTime.now().toIso8601String();
+        row['cancel_reason'] = reason.trim();
+        row['cancelled_by_name'] =
+            _store.nameOf(_store.staff, 'id', _store.signedInProfileId!);
+      }
+      _store.refreshStatuses();
+    });
+  }
+
+  void _returnMaterial(Map<String, dynamic> batch) {
+    final runs = batch['runs'] as int;
+    if (runs > 0) {
+      throw AppException(
+        kind: AppErrorKind.conflict,
+        message: runs == 1
+            ? 'Production was recorded from this material. Cancel that '
+                'production entry first.'
+            : '$runs production entries were recorded from this material. '
+                'Cancel them first.',
+      );
+    }
+    for (final line in batch['materials'] as List<Map<String, dynamic>>) {
+      final material = _store.materialById(line['id'] as String);
+      if (material == null) continue;
+      material['quantity'] =
+          (material['quantity'] as num) + (line['quantity'] as num);
+    }
+  }
+
+  void _takeBackProduction(Map<String, dynamic> entry) {
+    final product = _store.productFor(
+        entry['pipe_type_id'] as String, entry['pipe_size_id'] as String)!;
+    final bundles = entry['bundle_quantity'] as int;
+    final bags = entry['bag_quantity'] as int? ?? 0;
+
+    for (final (held, made, unit) in [
+      (product['quantity_bundles'] as int, bundles, 'bundles'),
+      (product['quantity_bags'] as int? ?? 0, bags, 'bags'),
+    ]) {
+      if (held < made) {
+        throw AppException(
+          kind: AppErrorKind.insufficientStock,
+          message: 'Only $held of these $made $unit are still in stock. If the '
+              'quantity was wrong, save the correct entry first, then cancel '
+              'this one.',
+        );
+      }
+    }
+
+    product['quantity_bundles'] = (product['quantity_bundles'] as int) - bundles;
+    product['quantity_bags'] = (product['quantity_bags'] as int? ?? 0) - bags;
+
+    // The batch it came from is that much freer again. The sample history has
+    // no batches behind it.
+    for (final batch in _store.mixtures) {
+      if (batch['mixture_entry_id'] != entry['mixture_entry_id']) continue;
+      batch['runs'] = (batch['runs'] as int) - 1;
+      batch['produced_kg'] = (batch['produced_kg'] as num) -
+          PipeProduct.from(product).weightFor(bundles: bundles, bags: bags);
+      batch['wastage_kg'] =
+          (batch['wastage_kg'] as num) - (entry['wastage_quantity'] as num);
+    }
+  }
+
+  void _returnGoods(Map<String, dynamic> line) {
+    final product = _store.productFor(
+        line['pipe_type_id'] as String, line['pipe_size_id'] as String)!;
+    product['quantity_bundles'] =
+        (product['quantity_bundles'] as int) + (line['bundle_quantity'] as int);
+    product['quantity_bags'] = (product['quantity_bags'] as int? ?? 0) +
+        (line['bag_quantity'] as int? ?? 0);
+  }
+
+  void _undoWastage(Map<String, dynamic> entry) {
+    final quantity = entry['quantity'] as num;
+
+    if (entry['reusable'] == true) {
+      final regrind = _store.materialById(DemoStore.regrindId);
+      if (regrind != null && (regrind['quantity'] as num) < quantity) {
+        throw AppException(
+          kind: AppErrorKind.insufficientStock,
+          message: 'Some of the ${regrind['name']} collected here has already '
+              'been used, so this entry cannot be cancelled.',
+        );
+      }
+      if (regrind != null) {
+        regrind['quantity'] = (regrind['quantity'] as num) - quantity;
+      }
+      for (final row in _store.recycled) {
+        if (row['raw_material_id'] != DemoStore.regrindId) continue;
+        row['quantity'] = (row['quantity'] as num) - quantity;
+        row['total_recovered_kg'] =
+            (row['total_recovered_kg'] as num) - quantity;
+      }
+    }
+
+    if (entry['source'] == WastageSource.rawMaterialLoss.wire) {
+      final material = _store.materialById(entry['raw_material_id'] as String);
+      if (material != null) {
+        material['quantity'] = (material['quantity'] as num) + quantity;
+      }
+    }
   }
 }
 

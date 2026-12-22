@@ -5,6 +5,7 @@ import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
+import '../../cancelling/domain/cancellation.dart';
 
 /// Recording a mixture batch (§15, §16, Phase 3).
 ///
@@ -73,6 +74,20 @@ class MixtureRepository {
           .order('created_at', ascending: false)
           .limit(limit);
       return rows.map(MixtureBatch.from).toList(growable: false);
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Every material entry, newest first, cancelled ones included (A52).
+  Future<List<MaterialEntry>> list({int limit = 100}) async {
+    try {
+      final rows = await _client
+          .from('v_mixture_entries_wide')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(limit);
+      return rows.map(MaterialEntry.from).toList(growable: false);
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
@@ -181,4 +196,70 @@ class MixtureBatch {
 final machineBatchesProvider =
     FutureProvider.family<List<MixtureBatch>, String>((ref, machineId) {
   return ref.watch(mixtureRepositoryProvider).recentBatches(machineId: machineId);
+});
+
+/// One material entry as an administrator reads it back (A52).
+class MaterialEntry implements Cancellable {
+  const MaterialEntry({
+    required this.id,
+    required this.entryDate,
+    required this.materials,
+    required this.totalKg,
+    required this.runs,
+    required this.createdAt,
+    this.machineName,
+    this.shiftName,
+    this.operatorName,
+    this.remarks,
+    this.cancellation,
+  });
+
+  final String id;
+  final DateTime entryDate;
+
+  /// "Raizin 40 kg · Chemical 5 kg".
+  final String materials;
+  final double totalKg;
+
+  /// Live production entries made from it, which have to be cancelled first.
+  final int runs;
+  final DateTime createdAt;
+  final String? machineName;
+  final String? shiftName;
+  final String? operatorName;
+  final String? remarks;
+
+  @override
+  final Cancellation? cancellation;
+
+  String get where =>
+      [machineName, shiftName, operatorName].nonNulls.join(' · ');
+
+  factory MaterialEntry.from(Map<String, dynamic> row) {
+    final lines = [
+      for (final Object? line in row['materials'] as List<dynamic>? ?? const [])
+        if (line is Map<String, dynamic>)
+          '${line['name']} ${Fmt.qtyWithUnit(MixtureBatch._kg(line['quantity']), line['unit'] as String?)}',
+    ];
+
+    return MaterialEntry(
+      id: row['id'] as String? ?? '',
+      entryDate: DateTime.tryParse(row['entry_date'] as String? ?? '') ??
+          DateTime.now(),
+      materials: lines.isEmpty ? 'Material' : lines.join(' · '),
+      totalKg: MixtureBatch._kg(row['total_quantity']),
+      runs: MixtureBatch._kg(row['runs']).toInt(),
+      createdAt: DateTime.tryParse(row['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      machineName: row['machine_name'] as String?,
+      shiftName: row['shift_name'] as String?,
+      operatorName: row['operator_name'] as String?,
+      remarks: row['remarks'] as String?,
+      cancellation: Cancellation.from(row),
+    );
+  }
+}
+
+final materialEntriesProvider = FutureProvider<List<MaterialEntry>>((ref) {
+  return ref.watch(mixtureRepositoryProvider).list();
 });

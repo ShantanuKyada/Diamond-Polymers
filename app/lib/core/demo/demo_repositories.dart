@@ -215,7 +215,7 @@ class DemoDashboardRepository implements DashboardRepository {
   List<Map<String, dynamic>> get _today {
     final iso = Fmt.isoDate(DateTime.now());
     return _store.productionEntries
-        .where((e) => e['entry_date'] == iso)
+        .where((e) => e['entry_date'] == iso && e['cancelled_at'] == null)
         .toList(growable: false);
   }
 
@@ -286,9 +286,10 @@ class DemoDashboardRepository implements DashboardRepository {
           0, (sum, p) => sum + (p['quantity_bundles'] as int)),
       'dispatch_today': _dispatchToday(),
       'wastage_today': {
-        'raw_wastage': 3.0,
+        'raw_wastage':
+            _wastageToday((w) => w['source'] == 'RAW_MATERIAL_LOSS'),
         'production_scrap': wastage,
-        'reusable': 12.5,
+        'reusable': _wastageToday((w) => w['reusable'] == true),
       },
       'machines': [
         for (final machine in _store.machines)
@@ -311,9 +312,18 @@ class DemoDashboardRepository implements DashboardRepository {
     };
   }
 
+  double _wastageToday(bool Function(Map<String, dynamic> row) where) {
+    final iso = Fmt.isoDate(DateTime.now());
+    return _store.wastageRows
+        .where((w) =>
+            w['entry_date'] == iso && w['cancelled_at'] == null && where(w))
+        .fold<double>(0, (sum, w) => sum + (w['quantity'] as num).toDouble());
+  }
+
   Map<String, dynamic> _dispatchToday() {
     final iso = Fmt.isoDate(DateTime.now());
-    final rows = _store.dispatchRows.where((r) => r['dispatch_date'] == iso);
+    final rows = _store.dispatchRows.where(
+        (r) => r['dispatch_date'] == iso && r['cancelled_at'] == null);
     return {
       'total_bundles':
           rows.fold<int>(0, (sum, r) => sum + (r['bundle_quantity'] as int)),
@@ -581,6 +591,17 @@ class DemoMixtureRepository implements MixtureRepository {
         'mixture_entry_id': id,
         'entry_date': Fmt.isoDate(when),
         'machine_id': machineId,
+        'machine_name': _store.nameOf(_store.machines, 'id', machineId),
+        'materials': [
+          for (final line in lines)
+            {
+              'id': line.rawMaterialId,
+              'name': _store.materialById(line.rawMaterialId)?['name'],
+              'quantity': line.quantity,
+              'unit': _store.materialById(line.rawMaterialId)?['unit'],
+            },
+        ],
+        'remarks': remarks,
         'shift_name': _store.nameOf(_store.shifts, 'id', shiftId),
         'operator_name':
             _store.nameOf(_store.staff, 'id', _store.signedInProfileId ?? ''),
@@ -602,12 +623,25 @@ class DemoMixtureRepository implements MixtureRepository {
   }) async {
     return _latency(() {
       final rows = _store.mixtures
-          .where((m) => m['machine_id'] == machineId)
+          .where((m) =>
+              m['machine_id'] == machineId && m['cancelled_at'] == null)
           .toList()
         ..sort((a, b) =>
             (b['created_at'] as String).compareTo(a['created_at'] as String));
       return rows.take(limit).map(MixtureBatch.from).toList(growable: false);
     });
+  }
+
+  @override
+  Future<List<MaterialEntry>> list({int limit = 100}) async {
+    return _latency(() => [
+          for (final row in _store.mixtures.reversed.take(limit))
+            MaterialEntry.from({
+              ...row,
+              'id': row['mixture_entry_id'],
+              'total_quantity': row['charged_kg'],
+            }),
+        ]);
   }
 }
 

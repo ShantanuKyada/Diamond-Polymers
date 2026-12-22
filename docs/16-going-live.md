@@ -10,7 +10,7 @@ pass through anybody else's hands.
 
 | | What | Where | Roughly |
 |---|---|---|---|
-| 1 | Bring the database from 0014 to 0024 | Supabase SQL editor | 15 min |
+| 1 | Bring the database from 0014 to 0025 | Supabase SQL editor | 15 min |
 | 2 | Put the URL and key in repository secrets | GitHub settings | 3 min |
 | 3 | Build the APK | GitHub Actions | 10 min, unattended |
 
@@ -30,19 +30,24 @@ select
           where table_name = 'production_entries'
             and column_name = 'mixture_entry_id')                as has_0018,
   exists (select 1 from public.app_settings
-          where key = 'entry_backdating_days')                   as has_0024;
+          where key = 'entry_backdating_days')                   as has_0024,
+  exists (select 1 from information_schema.columns
+          where table_name = 'production_entries'
+            and column_name = 'cancelled_at')                    as has_0025;
 ```
 
 - All false but `has_products` → you are at **0014**. Follow step 1.
-- `has_0024` true → the database is already current. Skip to step 2.
+- `has_0025` true → the database is already current. Skip to step 2.
+- `has_0024` true and `has_0025` false → apply only the last one, with
+  `docs/17-applying-0025.md`. Then step 2.
 - `has_products` false → this is an empty project. Apply `migrations/0001`
-  through `0024` in order, following `docs/02-setup.md`, and note that
+  through `0025` in order, following `docs/02-setup.md`, and note that
   **0006 must be run on its own** — it adds enum values, and Postgres will not
   let a new label be used in the transaction that created it.
 
 ---
 
-## 1. Bring the database to 0024
+## 1. Bring the database to 0025
 
 ### Back up first
 
@@ -61,8 +66,8 @@ discover it.
 
 ### Apply
 
-Paste **`supabase/scripts/apply_0015_to_0024.sql`** — the whole file — and run
-it. That is ten migrations in order:
+Paste **`supabase/scripts/apply_0015_to_0025.sql`** — the whole file — and run
+it. That is eleven migrations in order:
 
 | | |
 |---|---|
@@ -76,6 +81,7 @@ it. That is ten migrations in order:
 | 0022 | the roles the factory names for itself |
 | 0023 | retires two settings nothing read |
 | 0024 | entry dates enforced in the database; recycled stock admin-only |
+| 0025 | cancelling a saved entry |
 
 They travel together because none of them adds an enum value. The file is
 generated from `migrations/` by `supabase/scripts/build_apply_script.py`, and
@@ -83,7 +89,7 @@ generated from `migrations/` by `supabase/scripts/build_apply_script.py`, and
 three shifts, an operator on the one that disappears, material receipts and
 production posted through the real RPCs — then checks every production entry,
 the bundle total, both stock balances, the ledgers and the administrator's
-login. It also applies the ten files separately and proves both paths land in
+login. It also applies the eleven files separately and proves both paths land in
 the same place, and that running the whole thing twice changes nothing.
 
 **If it stops partway**, read the error, fix the cause, and run the same file
@@ -100,6 +106,7 @@ supabase/checks/0019_verify.sql
 supabase/checks/0020_verify.sql
 supabase/checks/0021_verify.sql
 supabase/checks/0022_verify.sql
+supabase/checks/0025_verify.sql
 ```
 
 Then the one that matters most:
