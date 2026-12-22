@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
+import '../../auth/presentation/session_controller.dart';
 import '../domain/app_notification.dart';
 
 /// The in-app notification centre (§41).
@@ -50,6 +51,7 @@ class NotificationRepository {
 }
 
 final notificationRepositoryProvider = Provider<NotificationRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return NotificationRepository(ref.watch(supabaseClientProvider));
 });
 

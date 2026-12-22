@@ -28,11 +28,18 @@ class ProductsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Fetched ahead of the form that needs them, so it opens at once.
+    ref.watch(pipeTypesProvider);
+    ref.watch(pipeSizesProvider);
+
     // Grouped by type, then by size within it.
     final products = ref.watch(productsProvider).whenData((rows) {
-      final sorted = [...rows]..sort((a, b) {
+      final sorted = [...rows]
+        ..sort((a, b) {
           final byType = a.pipeTypeName.compareTo(b.pipeTypeName);
-          return byType != 0 ? byType : a.pipeSizeName.compareTo(b.pipeSizeName);
+          return byType != 0
+              ? byType
+              : a.pipeSizeName.compareTo(b.pipeSizeName);
         });
       return sorted;
     });
@@ -44,16 +51,15 @@ class ProductsScreen extends ConsumerWidget {
     }
 
     return MasterScaffold<PipeProduct>(
-      title: 'Products & Packaging',
-      subtitle: 'Pipe type → size → pipes per bundle and bag',
+      title: 'Products',
       items: products,
       addLabel: 'Product',
-      emptyMessage: 'No products configured. Production cannot be recorded '
-          'until at least one has a bundle weight.',
+      emptyMessage:
+          'No products yet. Production cannot be recorded until '
+          'there is one.',
       emptyIcon: Icons.category_outlined,
       onRefresh: () => ref.invalidate(productsProvider),
       onAdd: () => _edit(context, ref, null),
-      header: const _WeightNote(),
       itemBuilder: (context, product) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -74,13 +80,21 @@ class ProductsScreen extends ConsumerWidget {
     WidgetRef ref,
     PipeProduct? existing,
   ) async {
-    final types = ref.read(pipeTypesProvider).value ?? const <PipeType>[];
-    final sizes = ref.read(pipeSizesProvider).value ?? const <PipeSize>[];
+    final lists = await loadForForm(
+      context,
+      () async => (
+        await ref.read(pipeTypesProvider.future),
+        await ref.read(pipeSizesProvider.future),
+      ),
+    );
+    if (lists == null || !context.mounted) return;
+    final types = lists.$1.where((t) => t.active).toList();
+    final sizes = lists.$2.where((s) => s.active).toList();
 
-    if (types.isEmpty || sizes.isEmpty) {
+    if (existing == null && (types.isEmpty || sizes.isEmpty)) {
       showMessage(
         context,
-        'Add at least one pipe type and one size first.',
+        'Add a pipe type and a pipe size first.',
         error: true,
       );
       return;
@@ -88,7 +102,7 @@ class ProductsScreen extends ConsumerWidget {
 
     final sku = TextEditingController(text: existing?.sku ?? '');
     final weight = TextEditingController(
-      text: existing == null ? '' : Fmt.quantity(existing.bundleWeightKg),
+      text: existing == null ? '' : Fmt.plainAmount(existing.bundleWeightKg),
     );
     final perBundle = TextEditingController(
       text: existing?.pipesPerBundle?.toString() ?? '',
@@ -105,46 +119,50 @@ class ProductsScreen extends ConsumerWidget {
       title: existing == null ? 'Add product' : 'Edit ${existing.sku}',
       fields: (rebuild) => [
         // The pair is the product's identity and is what every stock row is
-        // keyed by, so it cannot move once bundles exist against it.
-        SheetDropdown<String>(
-          label: 'Pipe type',
-          value: typeId,
-          required: true,
-          items: [
-            for (final t in types.where((t) => t.active))
-              DropdownMenuItem(value: t.id, child: Text(t.name)),
-          ],
-          onChanged: existing != null
-              ? (_) {}
-              : (value) {
-                  typeId = value;
-                  rebuild();
-                },
-        ),
-        SheetDropdown<String>(
-          label: 'Pipe size',
-          value: sizeId,
-          required: true,
-          helper: existing != null
-              ? 'Type and size identify the product and cannot be changed. '
-                  'Create a new product instead.'
-              : null,
-          items: [
-            for (final s in sizes.where((s) => s.active))
-              DropdownMenuItem(
-                value: s.id,
-                child: Text(s.diameterMm == null
-                    ? s.name
-                    : '${s.name} · ${Fmt.quantity(s.diameterMm)} mm'),
-              ),
-          ],
-          onChanged: existing != null
-              ? (_) {}
-              : (value) {
-                  sizeId = value;
-                  rebuild();
-                },
-        ),
+        // keyed by, so it is stated rather than offered once it exists.
+        if (existing != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(
+              existing.label,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+          )
+        else ...[
+          SheetDropdown<String>(
+            label: 'Pipe type',
+            value: typeId,
+            required: true,
+            items: [
+              for (final t in types)
+                DropdownMenuItem(value: t.id, child: Text(t.name)),
+            ],
+            onChanged: (value) {
+              typeId = value;
+              rebuild();
+            },
+          ),
+          SheetDropdown<String>(
+            label: 'Pipe size',
+            value: sizeId,
+            required: true,
+            items: [
+              for (final s in sizes)
+                DropdownMenuItem(
+                  value: s.id,
+                  child: Text(
+                    s.diameterMm == null
+                        ? s.name
+                        : '${s.name} · ${Fmt.quantity(s.diameterMm)} mm',
+                  ),
+                ),
+            ],
+            onChanged: (value) {
+              sizeId = value;
+              rebuild();
+            },
+          ),
+        ],
         SheetField(
           controller: sku,
           label: 'Product code',
@@ -158,9 +176,8 @@ class ProductsScreen extends ConsumerWidget {
           required: true,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           helper: existing == null
-              ? 'How many kilograms one bundle of this product weighs.'
-              : 'Changing this affects future entries only. Everything already '
-                  'recorded keeps the weight it was made at.',
+              ? null
+              : 'A change counts for new entries only.',
           validator: (value) {
             final parsed = double.tryParse((value ?? '').trim());
             if (parsed == null) return 'Enter a number';
@@ -173,8 +190,6 @@ class ProductsScreen extends ConsumerWidget {
           label: 'Pipes per bundle',
           hint: '5',
           keyboardType: TextInputType.number,
-          helper: 'How many pipes make one bundle. Needed before this product '
-              'can be packed in bags.',
           validator: (value) {
             final text = (value ?? '').trim();
             if (text.isEmpty) {
@@ -192,8 +207,7 @@ class ProductsScreen extends ConsumerWidget {
           label: 'Pipes per bag',
           hint: '16',
           keyboardType: TextInputType.number,
-          helper: 'How many pipes make one bag. Leave blank if this product is '
-              'only sold in bundles.',
+          helper: 'Leave blank if it is never packed in bags.',
           validator: (value) {
             final text = (value ?? '').trim();
             if (text.isEmpty) return null;
@@ -209,11 +223,13 @@ class ProductsScreen extends ConsumerWidget {
             rebuild();
           },
           title: const Text('In production'),
-          subtitle: const Text('Discontinued products stay in stock reports.'),
+          subtitle: const Text('Off hides it from entry forms.'),
           contentPadding: EdgeInsets.zero,
         ),
       ],
-      onSave: () => ref.read(mastersRepositoryProvider).saveProduct(
+      onSave: () => ref
+          .read(mastersRepositoryProvider)
+          .saveProduct(
             pipeTypeId: typeId!,
             pipeSizeId: sizeId!,
             sku: sku.text,
@@ -237,8 +253,9 @@ class ProductsScreen extends ConsumerWidget {
     WidgetRef ref,
     PipeProduct product,
   ) async {
-    final minimum =
-        TextEditingController(text: product.minimumStock.toString());
+    final minimum = TextEditingController(
+      text: product.minimumStock.toString(),
+    );
 
     final saved = await showEditSheet(
       context: context,
@@ -246,11 +263,10 @@ class ProductsScreen extends ConsumerWidget {
       fields: (rebuild) => [
         SheetField(
           controller: minimum,
-          label: 'Low-stock threshold (bundles)',
+          label: 'Reorder level (bundles)',
           required: true,
           keyboardType: TextInputType.number,
-          helper: 'Administrators are alerted when stock falls to or below '
-              'this. Zero disables the alert.',
+          helper: 'You are alerted at or below this. 0 means no alert.',
           validator: (value) {
             final parsed = int.tryParse((value ?? '').trim());
             if (parsed == null) return 'Enter a whole number';
@@ -259,51 +275,19 @@ class ProductsScreen extends ConsumerWidget {
           },
         ),
       ],
-      onSave: () =>
-          ref.read(mastersRepositoryProvider).setFinishedGoodsThreshold(
-                pipeTypeId: product.pipeTypeId,
-                pipeSizeId: product.pipeSizeId,
-                minimumStock: int.parse(minimum.text.trim()),
-              ),
+      onSave: () => ref
+          .read(mastersRepositoryProvider)
+          .setFinishedGoodsThreshold(
+            pipeTypeId: product.pipeTypeId,
+            pipeSizeId: product.pipeSizeId,
+            minimumStock: int.parse(minimum.text.trim()),
+          ),
     );
 
     if (saved) {
       ref.invalidate(productsProvider);
       if (context.mounted) showMessage(context, 'Reorder level updated');
     }
-  }
-}
-
-class _WeightNote extends StatelessWidget {
-  const _WeightNote();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outlineVariant),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.scale_outlined, size: 18, color: scheme.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Bundle weight converts kilograms of material into bundles. '
-              'Pipes per bundle and per bag define the packaging: a product '
-              'can be produced and dispatched in bags only once both are set.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -339,23 +323,25 @@ class _ProductTile extends StatelessWidget {
               children: [
                 Text(
                   product.sku,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 if (product.diameterMm != null) ...[
                   const SizedBox(width: 8),
-                  Text('⌀ ${Fmt.quantity(product.diameterMm)} mm',
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    '⌀ ${Fmt.quantity(product.diameterMm)} mm',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
                 if (!product.active) ...[
                   const SizedBox(width: 8),
                   Text(
                     'Discontinued',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontStyle: FontStyle.italic,
-                        ),
+                      color: scheme.onSurfaceVariant,
+                      fontStyle: FontStyle.italic,
+                    ),
                   ),
                 ],
               ],
@@ -401,10 +387,7 @@ class _ProductTile extends StatelessWidget {
                   label: 'Bundles',
                   value: Fmt.count(product.quantityBundles),
                 ),
-                _Figure(
-                  label: 'Bags',
-                  value: Fmt.count(product.quantityBags),
-                ),
+                _Figure(label: 'Bags', value: Fmt.count(product.quantityBags)),
                 _Figure(
                   label: 'Weight',
                   value: Fmt.quantity(product.stockWeightKg),
@@ -425,8 +408,7 @@ class _ProductTile extends StatelessWidget {
         ),
       ),
       trailing: PopupMenuButton<String>(
-        onSelected: (value) =>
-            value == 'edit' ? onEdit() : onThreshold(),
+        onSelected: (value) => value == 'edit' ? onEdit() : onThreshold(),
         itemBuilder: (context) => const [
           PopupMenuItem(value: 'edit', child: Text('Edit product')),
           PopupMenuItem(value: 'threshold', child: Text('Reorder level')),
@@ -450,7 +432,11 @@ class _TypeHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
       child: Row(
         children: [
-          Icon(Icons.category_outlined, size: 18, color: theme.colorScheme.primary),
+          Icon(
+            Icons.category_outlined,
+            size: 18,
+            color: theme.colorScheme.primary,
+          ),
           const SizedBox(width: 8),
           Text(
             name,
@@ -487,25 +473,25 @@ class _Figure extends StatelessWidget {
         children: [
           Text(
             label,
-            style: Theme.of(context)
-                .textTheme
-                .labelSmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 2),
           Text.rich(
             TextSpan(
               text: value,
-              style: AppTheme.numeric(context, size: 14)
-                  .copyWith(color: tone ?? scheme.onSurface),
+              style: AppTheme.numeric(
+                context,
+                size: 14,
+              ).copyWith(color: tone ?? scheme.onSurface),
               children: [
                 if (suffix != null)
                   TextSpan(
                     text: ' $suffix',
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelSmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
               ],
             ),

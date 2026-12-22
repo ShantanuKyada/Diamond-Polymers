@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
@@ -12,6 +13,8 @@ import '../../dashboard/data/dashboard_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
+import '../../masters/presentation/widgets/entry_form.dart';
+import '../../notifications/data/notification_repository.dart';
 import '../data/wastage_repository.dart';
 import '../../../core/widgets/responsive.dart';
 
@@ -30,7 +33,7 @@ class WastageScreen extends ConsumerWidget {
           MaterialPageRoute<void>(builder: (_) => const RecordWastageScreen()),
         ),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Record'),
+        label: const Text('Record wastage'),
       ),
       body: PageBody(child: RefreshIndicator(
         onRefresh: () async => ref.refresh(wastageEntriesProvider.future),
@@ -44,15 +47,14 @@ class WastageScreen extends ConsumerWidget {
                 children: const [
                   SizedBox(height: 120),
                   EmptyView(
-                    message: 'No wastage recorded.\n'
-                        'That is the ideal — anything logged will appear here.',
+                    message: 'No wastage recorded.',
                     icon: Icons.recycling_outlined,
                   ),
                 ],
               );
             }
 
-            final today = Fmt.isoDate(DateTime.now());
+            final today = Fmt.isoDate(ref.watch(todayProvider));
             final todays =
                 rows.where((r) => Fmt.isoDate(r.entryDate) == today).toList();
 
@@ -63,28 +65,24 @@ class WastageScreen extends ConsumerWidget {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
-                Row(
+                const SectionHeader(title: 'Today'),
+                StatGrid(
                   children: [
-                    Expanded(
-                      child: StatTile(
-                        label: 'Lost today',
-                        value: Fmt.quantity(sum(todays.where(
-                            (e) => e.source == WastageSource.rawMaterialLoss))),
-                        unit: 'kg',
-                        icon: Icons.delete_outline_rounded,
-                        tone: AppTheme.low,
-                      ),
+                    StatTile(
+                      label: 'Material loss',
+                      value: Fmt.quantity(sum(todays.where(
+                          (e) => e.source == WastageSource.rawMaterialLoss))),
+                      unit: 'kg',
+                      icon: Icons.delete_outline_rounded,
+                      tone: AppTheme.low,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Recoverable today',
-                        value:
-                            Fmt.quantity(sum(todays.where((e) => e.reusable))),
-                        unit: 'kg',
-                        icon: Icons.recycling_outlined,
-                        tone: AppTheme.good,
-                      ),
+                    StatTile(
+                      label: 'Collected for reuse',
+                      value:
+                          Fmt.quantity(sum(todays.where((e) => e.reusable))),
+                      unit: 'kg',
+                      icon: Icons.recycling_outlined,
+                      tone: AppTheme.good,
                     ),
                   ],
                 ),
@@ -213,15 +211,23 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
   String? _machineId;
   WastageSource _source = WastageSource.productionScrap;
   bool _reusable = true;
-  DateTime _date = DateTime.now();
+
+  /// The day picked by hand; today until then.
+  DateTime? _pickedDate;
   bool _submitting = false;
   String? _error;
-  String? _attemptRef;
+  final _attempt = AttemptKey();
+
+  bool get _dirty =>
+      _materialId != null ||
+      _quantity.text.trim().isNotEmpty ||
+      _remarks.text.trim().isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _quantity.addListener(() => setState(() {}));
+    _remarks.addListener(() => setState(() {}));
   }
 
   @override
@@ -243,8 +249,10 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
     final machines = ref.watch(machinesProvider).value ?? const <Machine>[];
     final usable = materials.where((m) => m.active).toList(growable: false);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Record Wastage')),
+    final DateTime date = _pickedDate ?? ref.watch(todayProvider);
+
+    return LeaveGuard(dirty: _dirty, child: Scaffold(
+      appBar: AppBar(title: const Text('Record wastage')),
       body: PageBody(child: Column(
         children: [
           Expanded(
@@ -290,11 +298,6 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
                   onChanged: (value) => setState(() => _reusable = value),
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Collected for reuse'),
-                  subtitle: Text(
-                    'Adds it to recycled stock, kept separate from virgin '
-                    'material.',
-                    style: theme.textTheme.bodySmall,
-                  ),
                 ),
 
                 const SizedBox(height: 12),
@@ -338,9 +341,9 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
 
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
-                  onPressed: _pickDate,
+                  onPressed: () => _pickDate(date),
                   icon: const Icon(Icons.event_outlined, size: 18),
-                  label: Text(Fmt.date(_date)),
+                  label: Text(Fmt.relativeDay(date)),
                 ),
 
                 const SizedBox(height: 16),
@@ -355,17 +358,7 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
 
                 if (_error != null) ...[
                   const SizedBox(height: 18),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: scheme.errorContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: scheme.onErrorContainer),
-                    ),
-                  ),
+                  FormErrorCard(_error!),
                 ],
               ],
             ),
@@ -378,7 +371,8 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: FilledButton(
-                  onPressed: _ready && !_submitting ? _submit : null,
+                  onPressed:
+                      _ready && !_submitting ? () => _submit(date) : null,
                   child: _submitting
                       ? const SizedBox(
                           height: 20,
@@ -392,24 +386,20 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
           ),
         ],
       )),
-    );
+    ));
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime.now().subtract(const Duration(days: 30)),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) setState(() => _date = picked);
+  Future<void> _pickDate(DateTime current) async {
+    final picked = await pickEntryDate(context, ref, current);
+    if (picked != null) setState(() => _pickedDate = picked);
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit(DateTime date) async {
+    final remarks = _remarks.text.trim();
+
     setState(() {
       _submitting = true;
       _error = null;
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
@@ -417,19 +407,28 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
             rawMaterialId: _materialId!,
             source: _source,
             quantity: _amount,
-            clientRef: _attemptRef!,
+            clientRef: _attempt.forEntry([
+              _materialId,
+              _source.wire,
+              _amount,
+              _reusable,
+              _machineId,
+              Fmt.isoDate(date),
+              remarks,
+            ]),
             reusable: _reusable,
             machineId: _machineId,
-            entryDate: _date,
-            remarks:
-                _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+            entryDate: date,
+            remarks: remarks.isEmpty ? null : remarks,
           );
 
       if (!mounted) return;
 
       invalidateStock(ref);
-      ref.invalidate(wastageEntriesProvider);
-      ref.invalidate(adminDashboardProvider);
+      ref
+        ..invalidate(wastageEntriesProvider)
+        ..invalidate(adminDashboardProvider)
+        ..invalidate(notificationsProvider);
 
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -439,7 +438,7 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = error.message;
+        _error = entryErrorMessage(error);
       });
     }
   }

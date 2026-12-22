@@ -23,15 +23,15 @@ class EmployeesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final staff = ref.watch(staffProvider);
     final assignments = ref.watch(assignmentsProvider).value ?? const [];
-    // Watched so the roles are loaded by the time the form opens: ref.read in
-    // the callback only sees a value somebody has already asked for.
+    // Fetched ahead of the forms that need them, so those open at once.
     ref.watch(employeeTypesProvider);
+    ref.watch(machinesProvider);
+    ref.watch(shiftsProvider);
 
     return MasterScaffold<StaffMember>(
       // Not "Operators" any more: the factory has labourers and office staff on
       // the same roll, and only operators run machines (A40).
       title: 'Employees',
-      subtitle: 'Everybody on the roll, and who runs which machine',
       items: staff,
       addLabel: 'Employee',
       emptyMessage: 'Nobody on the roll yet.',
@@ -75,6 +75,11 @@ class EmployeesScreen extends ConsumerWidget {
     WidgetRef ref,
     StaffMember? existing,
   ) async {
+    // The roles the factory has, loaded rather than hard-coded (A41).
+    final allRoles =
+        await loadForForm(context, () => ref.read(employeeTypesProvider.future));
+    if (allRoles == null || !context.mounted) return;
+
     final name = TextEditingController(text: existing?.name ?? '');
     final code = TextEditingController(text: existing?.employeeCode ?? '');
     final phone = TextEditingController(text: existing?.phone ?? '');
@@ -84,8 +89,7 @@ class EmployeesScreen extends ConsumerWidget {
           : Fmt.plainAmount(existing!.monthlySalary!),
     );
     var role = existing?.role ?? UserRole.operator.wire;
-    // The roles the factory has, loaded rather than hard-coded (A41).
-    final roles = (ref.read(employeeTypesProvider).value ?? const <EmployeeType>[])
+    final roles = allRoles
         .where((t) => t.active || t.code == existing?.employeeTypeCode)
         .toList(growable: false);
     var typeCode = existing?.employeeTypeCode ?? EmployeeType.operatorCode;
@@ -105,9 +109,7 @@ class EmployeesScreen extends ConsumerWidget {
           label: 'Employee type',
           value: typeCode,
           required: true,
-          helper: roleFor(typeCode)?.description ??
-              'Which kind of employee this is. Add more under '
-                  'More -> Employee roles.',
+          helper: roleFor(typeCode)?.description,
           items: [
             for (final t in roles)
               DropdownMenuItem(value: t.code, child: Text(t.name)),
@@ -134,7 +136,6 @@ class EmployeesScreen extends ConsumerWidget {
           label: 'Worker ID',
           hint: 'EMP-105',
           required: true,
-          helper: 'Must be unique. Used to attach a login later.',
         ),
         SheetField(
           controller: phone,
@@ -144,7 +145,6 @@ class EmployeesScreen extends ConsumerWidget {
         _PickedDate(
           label: 'Joining date',
           value: joinedOn,
-          helper: 'When they started at the factory.',
           firstDate: DateTime(DateTime.now().year - 40),
           lastDate: DateTime.now(),
           onChanged: (value) {
@@ -157,10 +157,8 @@ class EmployeesScreen extends ConsumerWidget {
           label: 'Monthly salary',
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           helper: existing?.monthlySalary == null
-              ? 'Leave blank to set it later. Nobody without a salary appears '
-                  'on the payroll.'
-              : 'Changing this records a new salary from today. Payslips '
-                  'already issued keep the rate they were paid at.',
+              ? 'Without a salary they are left off the payroll.'
+              : 'A change counts from today.',
           validator: (value) {
             final text = (value ?? '').trim();
             if (text.isEmpty) return null;
@@ -182,9 +180,7 @@ class EmployeesScreen extends ConsumerWidget {
           label: 'App access',
           value: role,
           required: true,
-          helper: 'What they see if they sign in. Separate from the employee '
-              'type above: that is the work they do. Somebody with no login '
-              'is still on the payroll.',
+          helper: 'What they see if they sign in.',
           items: [
             DropdownMenuItem(
               value: UserRole.operator.wire,
@@ -212,8 +208,7 @@ class EmployeesScreen extends ConsumerWidget {
           },
           title: const Text('On the roll'),
           subtitle: const Text(
-            'Turning this off removes them from entry forms and payroll. Their '
-            'history is kept.',
+            'Off removes them from entry forms and payroll.',
           ),
           contentPadding: EdgeInsets.zero,
         ),
@@ -264,11 +259,9 @@ class EmployeesScreen extends ConsumerWidget {
             ? 'Take ${person.name} off the roll?'
             : 'Put ${person.name} back on the roll?'),
         content: Text(deactivating
-            ? 'They stop appearing on entry forms and on the payroll, and any '
-                'machine assignment is closed. Nothing is deleted — their '
-                'payslips, entries and advances are all kept.'
-            : 'They appear on entry forms and the payroll again. You can '
-                'assign them to a machine afterwards if they run one.'),
+            ? 'They are removed from entry forms, the payroll and their '
+                'machine. Their records are kept.'
+            : 'They appear on entry forms and the payroll again.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -316,31 +309,40 @@ class EmployeesScreen extends ConsumerWidget {
     StaffMember person,
     MachineAssignment? current,
   ) async {
-    final machines = ref.read(machinesProvider).value ?? const <Machine>[];
-    final shifts = ref.read(shiftsProvider).value ?? const <Shift>[];
+    final lists = await loadForForm(
+      context,
+      () async => (
+        await ref.read(machinesProvider.future),
+        await ref.read(shiftsProvider.future),
+      ),
+    );
+    if (lists == null || !context.mounted) return;
+    final (machines, allShifts) = lists;
+    final shifts = allShifts.where((s) => s.active).toList();
 
     final runnable = machines.where((m) => m.active).toList();
     if (runnable.isEmpty) {
-      showMessage(context, 'No active machines to assign.', error: true);
+      showMessage(context, 'Add a machine first.', error: true);
       return;
     }
 
-    String? machineId = current?.machineId;
-    String? shiftId = current?.shiftId;
+    // Only what the lists still offer: a machine or shift retired since would
+    // be a choice that is not among the choices.
+    String? machineId =
+        runnable.where((m) => m.id == current?.machineId).firstOrNull?.id;
+    String? shiftId =
+        shifts.where((s) => s.id == current?.shiftId).firstOrNull?.id;
 
     final saved = await showEditSheet(
       context: context,
-      title: 'Assign ${person.name}',
-      saveLabel: 'Assign',
+      title: 'Usual machine — ${person.name}',
       fields: (rebuild) => [
         if (current != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Text(
-              'Currently on ${current.machineName} since '
-              '${Fmt.date(current.effectiveFrom)}. Reassigning closes that '
-              'record with an end date — it is never deleted, because past '
-              'production points at it.',
+              'On ${current.machineName} since '
+              '${Fmt.date(current.effectiveFrom)}.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -360,10 +362,9 @@ class EmployeesScreen extends ConsumerWidget {
         SheetDropdown<String>(
           label: 'Shift',
           value: shiftId,
-          helper: 'Optional. Leave empty if the person moves between shifts.',
           items: [
             const DropdownMenuItem(value: null, child: Text('No fixed shift')),
-            for (final s in shifts.where((s) => s.active))
+            for (final s in shifts)
               DropdownMenuItem(value: s.id, child: Text('${s.name} · ${s.range}')),
           ],
           onChanged: (value) {
@@ -381,7 +382,8 @@ class EmployeesScreen extends ConsumerWidget {
 
     if (saved) {
       ref.invalidate(assignmentsProvider);
-      if (context.mounted) showMessage(context, 'Assignment updated');
+      ref.invalidate(operatorMachinesProvider);
+      if (context.mounted) showMessage(context, 'Usual machine saved');
     }
   }
 
@@ -393,10 +395,10 @@ class EmployeesScreen extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('End assignment?'),
-        content: Text(
-          '${person.name} will no longer be able to record entries against '
-          'their machine. The record is closed with today\'s date, not deleted.',
+        title: Text('Remove ${person.name} from their usual machine?'),
+        content: const Text(
+          'They can still record entries, and will choose the machine each '
+          'time.',
         ),
         actions: [
           TextButton(
@@ -405,7 +407,7 @@ class EmployeesScreen extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('End assignment'),
+            child: const Text('Remove'),
           ),
         ],
       ),
@@ -416,11 +418,10 @@ class EmployeesScreen extends ConsumerWidget {
     try {
       await ref.read(mastersRepositoryProvider).endAssignment(person.id);
       ref.invalidate(assignmentsProvider);
-      if (context.mounted) showMessage(context, 'Assignment ended');
-    } on Object catch (error) {
-      if (context.mounted) {
-        showMessage(context, _messageOf(error), error: true);
-      }
+      ref.invalidate(operatorMachinesProvider);
+      if (context.mounted) showMessage(context, 'Usual machine removed');
+    } on AppException catch (error) {
+      if (context.mounted) showMessage(context, error.message, error: true);
     }
   }
 
@@ -442,9 +443,8 @@ class EmployeesScreen extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Text(
-            'Create the user first in Supabase → Authentication → Users, with '
-            '"Auto Confirm User" ticked. Then enter that email here to attach '
-            'it to ${person.employeeCode}.',
+            'The login must already exist. Enter its email to attach it to '
+            '${person.employeeCode}.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
@@ -468,11 +468,6 @@ class EmployeesScreen extends ConsumerWidget {
       ref.invalidate(staffProvider);
       if (context.mounted) showMessage(context, 'Login attached');
     }
-  }
-
-  static String _messageOf(Object error) {
-    final message = error.toString();
-    return message.startsWith('AppException') ? 'That could not be saved.' : message;
   }
 }
 
@@ -643,7 +638,6 @@ class _PickedDate extends StatelessWidget {
     required this.onChanged,
     required this.firstDate,
     required this.lastDate,
-    this.helper,
   });
 
   final String label;
@@ -651,7 +645,6 @@ class _PickedDate extends StatelessWidget {
   final ValueChanged<DateTime?> onChanged;
   final DateTime firstDate;
   final DateTime lastDate;
-  final String? helper;
 
   @override
   Widget build(BuildContext context) {
@@ -662,8 +655,6 @@ class _PickedDate extends StatelessWidget {
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,
-          helperText: helper,
-          helperMaxLines: 3,
           border: const OutlineInputBorder(),
         ),
         child: Row(
@@ -723,9 +714,6 @@ class _SalaryDayPicker extends StatelessWidget {
         isExpanded: true,
         decoration: const InputDecoration(
           labelText: 'Salary day',
-          helperText: 'The day of the month their salary is paid. A day past '
-              'the end of a short month falls on its last day.',
-          helperMaxLines: 3,
           border: OutlineInputBorder(),
         ),
         items: [

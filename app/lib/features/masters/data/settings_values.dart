@@ -43,6 +43,14 @@ final currencySymbolProvider = Provider<String>(
   (ref) => settingOr(ref, 'currency_symbol', '₹'),
 );
 
+/// Whether a run has to name the material batch it came from (A37).
+///
+/// The database refuses it otherwise (DP012), so the form asks before the
+/// operator has filled everything in rather than after.
+final productionRequiresBatchProvider = Provider<bool>(
+  (ref) => settingOr(ref, 'production_requires_batch', 'true') == 'true',
+);
+
 /// How many days back an entry may be dated (A46).
 ///
 /// The date picker offers this window; the database enforces it, so the two
@@ -54,3 +62,19 @@ final entryBackdatingDaysProvider = Provider<int>((ref) {
   // date anything. Fall back to the documented default rather than to zero.
   return (parsed == null || parsed < 0) ? 30 : parsed;
 });
+
+/// Fetches the settings again, together with every value read out of them.
+///
+/// The values are named as well as their source because they are read by
+/// screens, not by each other: refreshing the source alone left them to find
+/// out while a screen was being drawn.
+void invalidateSettings(WidgetRef ref) {
+  ref
+    ..invalidate(settingsProvider)
+    ..invalidate(settingsMapProvider)
+    ..invalidate(factoryNameProvider)
+    ..invalidate(wastageUnitProvider)
+    ..invalidate(currencySymbolProvider)
+    ..invalidate(productionRequiresBatchProvider)
+    ..invalidate(entryBackdatingDaysProvider);
+}

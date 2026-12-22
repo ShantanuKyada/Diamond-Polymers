@@ -5,6 +5,10 @@ import '../theme/app_theme.dart';
 /// Small presentational building blocks shared across dashboards and lists.
 
 /// A labelled figure. The number is the loudest thing in the tile (§42).
+///
+/// Nothing in it may be cut off. A label wraps to a second line and a figure
+/// shrinks to fit, because "₹1,22,800.…" is not a figure at all and "Bundl…"
+/// does not say what was counted.
 class StatTile extends StatelessWidget {
   const StatTile({
     super.key,
@@ -26,27 +30,30 @@ class StatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final compact = _TileDensity.compactOf(context);
 
     return Card(
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(14),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(compact ? 12 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (icon != null) ...[
+                  if (icon != null && !compact) ...[
                     Icon(icon, size: 18, color: tone ?? scheme.primary),
                     const SizedBox(width: 6),
                   ],
                   Expanded(
                     child: Text(
                       label,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(
                             color: scheme.onSurfaceVariant,
@@ -56,34 +63,100 @@ class StatTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Flexible(
-                    child: Text(
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
                       value,
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: AppTheme.numeric(context, size: 26)
                           .copyWith(color: tone ?? scheme.onSurface),
                     ),
-                  ),
-                  if (unit != null) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      unit!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                    ),
+                    if (unit != null) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        unit!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// [StatTile]s side by side, all the same height.
+///
+/// Three across on a phone leaves about 80 points of text each, so narrow tiles
+/// give up their icon and some padding before their words.
+class StatGrid extends StatelessWidget {
+  const StatGrid({super.key, required this.children, this.spacing = 12});
+
+  final List<Widget> children;
+  final double spacing;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width =
+            (constraints.maxWidth - spacing * (children.length - 1)) /
+                children.length;
+        return _TileDensity(
+          compact: width < 130,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, tile) in children.indexed) ...[
+                  if (index > 0) SizedBox(width: spacing),
+                  Expanded(child: tile),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TileDensity extends InheritedWidget {
+  const _TileDensity({required this.compact, required super.child});
+
+  final bool compact;
+
+  static bool compactOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_TileDensity>()?.compact ??
+      false;
+
+  @override
+  bool updateShouldNotify(_TileDensity oldWidget) =>
+      compact != oldWidget.compact;
+}
+
+/// A tab whose name shrinks to fit instead of being cut off.
+class FitTab extends StatelessWidget {
+  const FitTab(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tab(
+      child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1)),
     );
   }
 }

@@ -80,17 +80,23 @@ class AppShell extends ConsumerWidget {
     if (!Breakpoint.of(context).usesRail) {
       return Scaffold(
         body: navigationShell,
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: index,
-          onDestinationSelected: select,
-          destinations: [
-            for (final (d, _) in visible)
-              NavigationDestination(
-                icon: d.icon,
-                selectedIcon: d.selectedIcon,
-                label: d.label,
-              ),
-          ],
+        // Five names share the width of a phone. At the phone's largest text
+        // size "Production" broke into "Productio / n", so these grow a little
+        // and then stop; everything above them still grows fully.
+        bottomNavigationBar: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.1,
+          child: NavigationBar(
+            selectedIndex: index,
+            onDestinationSelected: select,
+            destinations: [
+              for (final (d, _) in visible)
+                NavigationDestination(
+                  icon: d.icon,
+                  selectedIcon: d.selectedIcon,
+                  label: d.label,
+                ),
+            ],
+          ),
         ),
       );
     }

@@ -7,8 +7,10 @@ import 'package:intl/intl.dart';
 class Fmt {
   const Fmt._();
 
-  static final NumberFormat _quantity = NumberFormat('#,##0.###');
-  static final NumberFormat _whole = NumberFormat('#,##0');
+  // Indian grouping: 1,22,800 and not 122,800. It is how the factory, its
+  // accountant and its buyers all write a number.
+  static final NumberFormat _quantity = NumberFormat('#,##,##0.###');
+  static final NumberFormat _whole = NumberFormat('#,##,##0');
   static final DateFormat _date = DateFormat('d MMM yyyy');
   static final DateFormat _dayMonth = DateFormat('d MMM');
   static final DateFormat _time = DateFormat('HH:mm');
@@ -16,7 +18,7 @@ class Fmt {
   static final DateFormat _iso = DateFormat('yyyy-MM-dd');
   static final DateFormat _weekday = DateFormat('EEE');
   static final DateFormat _monthYear = DateFormat('MMMM yyyy');
-  static final NumberFormat _money = NumberFormat('#,##0.00');
+  static final NumberFormat _money = NumberFormat('#,##,##0.00');
 
   /// Weights and volumes: trailing zeros dropped, so 25.000 reads as "25".
   static String quantity(num? value) => _quantity.format(value ?? 0);

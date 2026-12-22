@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/session_controller.dart';
 
 /// Dispatch (§22, §23).
 ///
@@ -186,6 +187,7 @@ class DispatchRepository {
 }
 
 final dispatchRepositoryProvider = Provider<DispatchRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return DispatchRepository(ref.watch(supabaseClientProvider));
 });
 

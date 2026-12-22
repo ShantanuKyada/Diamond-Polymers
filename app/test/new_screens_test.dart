@@ -2,6 +2,7 @@ import 'package:diamond_polymers/app.dart';
 import 'package:diamond_polymers/core/demo/demo_overrides.dart';
 import 'package:diamond_polymers/core/demo/demo_store.dart';
 import 'package:diamond_polymers/core/theme/app_theme.dart';
+import 'package:diamond_polymers/core/widgets/panels.dart';
 import 'package:diamond_polymers/features/dispatch/presentation/dispatch_screen.dart';
 import 'package:diamond_polymers/features/production/presentation/production_history_screens.dart';
 import 'package:diamond_polymers/features/reports/presentation/reports_screen.dart';
@@ -105,8 +106,8 @@ void main() {
   testWidgets('Wastage separates loss from recoverable scrap', (tester) async {
     await show(tester, const WastageScreen());
 
-    expect(find.text('Lost today'), findsOneWidget);
-    expect(find.text('Recoverable today'), findsOneWidget);
+    expect(find.widgetWithText(SectionHeader, 'Today'), findsOneWidget);
+    expect(find.text('Collected for reuse'), findsOneWidget);
     expect(find.text('Material loss'), findsWidgets);
     expect(find.text('Production scrap'), findsWidgets);
   });

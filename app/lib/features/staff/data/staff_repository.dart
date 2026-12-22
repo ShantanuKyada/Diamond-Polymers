@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
 
@@ -808,19 +809,24 @@ class StaffRepository {
 }
 
 final staffRepositoryProvider = Provider<StaffRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return StaffRepository(ref.watch(supabaseClientProvider));
 });
 
 /// The day the Punches screen is showing.
-final attendanceDateProvider = Provider<DateTime>((ref) => DateTime.now());
+final attendanceDateProvider =
+    Provider<DateTime>((ref) => ref.watch(todayProvider));
 
 /// The month the Salary screen is showing. Always the first of a month, so
 /// every query built from it lines up with `period_month`.
 class PayrollMonth extends Notifier<DateTime> {
   @override
   DateTime build() {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, 1);
+    // Watches the month rather than the day, so choosing an earlier month is
+    // not undone at midnight.
+    return ref.watch(
+      todayProvider.select((today) => DateTime(today.year, today.month, 1)),
+    );
   }
 
   void show(DateTime month) => state = DateTime(month.year, month.month, 1);

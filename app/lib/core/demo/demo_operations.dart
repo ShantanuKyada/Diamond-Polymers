@@ -5,6 +5,7 @@ import '../../features/staff/data/staff_repository.dart';
 import '../../features/wastage/data/wastage_repository.dart';
 import '../error/app_exception.dart';
 import '../utils/formatters.dart';
+import '../../features/masters/domain/masters.dart';
 import 'demo_store.dart';
 
 /// Offline twins for the operational repositories (production, dispatch,
@@ -14,6 +15,22 @@ import 'demo_store.dart';
 Future<T> _latency<T>(T Function() body) async {
   await Future<void>.delayed(DemoStore.latency);
   return body();
+}
+
+/// [_latency], for a write that carries a client reference.
+///
+/// A refused write leaves no trace in the database, its reference included, so
+/// sending the same entry again after fixing the cause records it. Remembering
+/// the reference here had the demo answer "already recorded" instead.
+Future<T> _once<T>(DemoStore store, String ref, T Function() body) async {
+  await Future<void>.delayed(DemoStore.latency);
+  final isNew = !store.usedClientRefs.contains(ref);
+  try {
+    return body();
+  } catch (_) {
+    if (isNew) store.usedClientRefs.remove(ref);
+    rethrow;
+  }
 }
 
 AppException _invalid(String message) =>
@@ -44,7 +61,7 @@ class DemoProductionRepository implements ProductionRepository {
     double? wastageUsedKg,
     String? mixtureEntryId,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return const ProductionResult(
           id: 'demo-duplicate',
@@ -78,7 +95,6 @@ class DemoProductionRepository implements ProductionRepository {
         throw _invalid(
             'That material batch was charged into a different machine.');
       }
-      batch['runs'] = (batch['runs'] as int) + 1;
 
       if (bundleQuantity < 0 || bagQuantity < 0) {
         throw _invalid('Quantities cannot be negative.');
@@ -116,6 +132,13 @@ class DemoProductionRepository implements ProductionRepository {
 
       final date = entryDate ?? DateTime.now();
       final id = _store.nextId('pe');
+
+      batch['runs'] = (batch['runs'] as int) + 1;
+      batch['produced_kg'] = (batch['produced_kg'] as num? ?? 0) +
+          PipeProduct.from(product)
+              .weightFor(bundles: bundleQuantity, bags: bagQuantity);
+      batch['wastage_kg'] =
+          (batch['wastage_kg'] as num? ?? 0) + wastageQuantity;
 
       _store.productionEntries.add({
         'id': id,
@@ -233,7 +256,7 @@ class DemoDispatchRepository implements DispatchRepository {
     String? vehicleNumber,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return const DispatchResult(
             id: 'demo-duplicate', duplicate: true, totalBundles: 0);
@@ -401,7 +424,7 @@ class DemoWastageRepository implements WastageRepository {
     DateTime? entryDate,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return {'duplicate': true};
       }

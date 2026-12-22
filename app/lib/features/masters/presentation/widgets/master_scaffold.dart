@@ -108,6 +108,25 @@ class MasterScaffold<T> extends StatelessWidget {
   }
 }
 
+/// Waits for the lists a form offers before opening it, or says why it cannot.
+///
+/// Reading a list that is still on its way gives an empty one, and the first
+/// tap after opening a screen used to answer "add a pipe type first" to a
+/// factory that has three. Null when they could not be loaded.
+Future<T?> loadForForm<T>(
+  BuildContext context,
+  Future<T> Function() load,
+) async {
+  try {
+    return await load().timeout(const Duration(seconds: 10));
+  } catch (error, stack) {
+    if (context.mounted) {
+      showMessage(context, ErrorMapper.map(error, stack).message, error: true);
+    }
+    return null;
+  }
+}
+
 /// Opens an edit form as a bottom sheet and returns true if it saved.
 ///
 /// A sheet rather than a page because master edits are short, and returning to
@@ -120,7 +139,9 @@ Future<bool> showEditSheet({
   String saveLabel = 'Save',
 }) async {
   final saved = await showAppSheet<bool>(
-    context: context,
+    context: context,
+
+
     builder: (context) => _EditSheet(
       title: title,
       fields: fields,

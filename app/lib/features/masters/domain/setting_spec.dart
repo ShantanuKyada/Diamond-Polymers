@@ -58,10 +58,9 @@ class SettingSpec {
       label: 'Only run configured products',
       options: [
         SettingOption('true', 'Refuse',
-            'Production of a product a machine is not set up to run is '
-                'refused.'),
+            'A machine cannot record a product it is not set up for.'),
         SettingOption('false', 'Allow',
-            'Any machine may be credited with any product.'),
+            'Any machine can record any product.'),
       ],
     ),
     'production_requires_batch': SettingSpec(
@@ -79,10 +78,9 @@ class SettingSpec {
       label: 'Recover advances from pay',
       options: [
         SettingOption('true', 'Recover',
-            'What somebody has drawn comes off their payslip, capped so pay '
-                'never goes below zero.'),
+            'Advances come off the next payslip, never below zero.'),
         SettingOption('false', 'Leave outstanding',
-            'Advances stay on the ledger and are settled some other way.'),
+            'Advances are settled some other way.'),
       ],
     ),
 
@@ -97,8 +95,7 @@ class SettingSpec {
         SettingOption('Europe/London', 'United Kingdom'),
         SettingOption('UTC', 'UTC'),
       ],
-      hint: 'Which day a shift belongs to, and the day a report covers. The '
-          'night shift crosses midnight, so this decides more than it looks.',
+      hint: 'Decides which day an entry and a report belong to.',
     ),
     'currency_symbol': SettingSpec(
       kind: SettingKind.choice,
@@ -109,8 +106,7 @@ class SettingSpec {
         SettingOption('€', 'Euro  €'),
         SettingOption('£', 'Pound  £'),
       ],
-      hint: 'Shown on every amount. Salary slips print the rupee as "Rs." '
-          'because the PDF font has no glyph for it.',
+      hint: 'Salary slips print the rupee as "Rs."',
     ),
     'production_wastage_unit': SettingSpec(
       kind: SettingKind.choice,
@@ -119,9 +115,7 @@ class SettingSpec {
         SettingOption('kg', 'Kilograms'),
         SettingOption('g', 'Grams'),
       ],
-      hint: 'The label beside a wastage figure. It does not convert anything — '
-          'change it only if the numbers being typed in really are in the '
-          'other unit.',
+      hint: 'Changes the label only. Nothing already saved is converted.',
     ),
 
     // ---- Numbers -----------------------------------------------------------
@@ -131,9 +125,7 @@ class SettingSpec {
       min: 0,
       max: 100,
       suffix: '%',
-      hint: 'A shred may not recover more than the bundle weighed plus this. '
-          'Recovering more mass than went in is impossible, so this catches a '
-          'mistyped weight before it corrupts stock.',
+      hint: 'How much heavier than the bundle its shred may weigh.',
     ),
     'entry_backdating_days': SettingSpec(
       kind: SettingKind.number,
@@ -141,9 +133,7 @@ class SettingSpec {
       min: 0,
       max: 365,
       suffix: 'days',
-      hint: 'Production, material, wastage, shredding and dispatch. 0 means '
-          'today only; a future date is never allowed. The database enforces '
-          'this, so it holds however the entry arrives.',
+      hint: '0 means today only.',
     ),
 
     // ---- Text --------------------------------------------------------------
@@ -152,15 +142,24 @@ class SettingSpec {
     'factory_gstin': SettingSpec(kind: SettingKind.text, label: 'Factory GSTIN'),
     'challan_prefix': SettingSpec(
       kind: SettingKind.text,
-      hint: 'Starts every delivery challan number, as in DC-20260115-A1B2.',
+      hint: 'Starts every challan number, as in DC-20260115-A1B2.',
     ),
     'factory_address': SettingSpec(
       kind: SettingKind.multiline,
-      hint: 'Printed at the head of every challan and salary slip.',
+      hint: 'Printed on every challan and salary slip.',
     ),
     'challan_footer': SettingSpec(kind: SettingKind.multiline),
     'salary_slip_footer': SettingSpec(kind: SettingKind.multiline),
   };
+
+  /// Settings nobody should be offered.
+  ///
+  /// `reusable_wastage_mode` has one value the database accepts, SEPARATE; any
+  /// other stops reusable wastage from being used at all (A9). It showed as a
+  /// raw word beside a text box, which is an invitation to break it.
+  static const hidden = {'reusable_wastage_mode'};
+
+  static bool isKnown(String key) => byKey.containsKey(key);
 
   static SettingSpec forKey(String key) =>
       byKey[key] ?? const SettingSpec(kind: SettingKind.text);
@@ -172,6 +171,7 @@ class SettingSpec {
     for (final option in options) {
       if (option.value == value) return option.label;
     }
-    return value.isEmpty ? 'Not set' : value;
+    if (value.isEmpty) return 'Not set';
+    return suffix == null ? value : '$value $suffix';
   }
 }

@@ -119,44 +119,34 @@ class _Content extends StatelessWidget {
 
         // ---- Today's production ------------------------------------------
         const SectionHeader(title: "Today's production"),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Bundles produced',
-                value: Fmt.count(data.bundlesToday),
-                icon: Icons.inventory_2_outlined,
-              ),
+            StatTile(
+              label: 'Bundles produced',
+              value: Fmt.count(data.bundlesToday),
+              icon: Icons.inventory_2_outlined,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Production entries',
-                value: Fmt.count(data.entryCount),
-                icon: Icons.checklist_rounded,
-              ),
+            StatTile(
+              label: 'Production entries',
+              value: Fmt.count(data.entryCount),
+              icon: Icons.checklist_rounded,
             ),
           ],
         ),
         const SizedBox(height: 12),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Dispatched today',
-                value: Fmt.count(data.dispatchBundlesToday),
-                unit: 'bundles',
-                icon: Icons.local_shipping_outlined,
-              ),
+            StatTile(
+              label: 'Dispatched today',
+              value: Fmt.count(data.dispatchBundlesToday),
+              unit: 'bundles',
+              icon: Icons.local_shipping_outlined,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Finished goods',
-                value: Fmt.count(data.finishedGoodsTotal),
-                unit: 'bundles',
-                icon: Icons.warehouse_outlined,
-              ),
+            StatTile(
+              label: 'Finished goods',
+              value: Fmt.count(data.finishedGoodsTotal),
+              unit: 'bundles',
+              icon: Icons.warehouse_outlined,
             ),
           ],
         ),
@@ -245,26 +235,21 @@ class _Content extends StatelessWidget {
 
         // ---- Wastage --------------------------------------------------------
         const SectionHeader(title: "Today's wastage"),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Material loss',
-                value: Fmt.quantity(data.rawWastageToday),
-                unit: unit,
-                icon: Icons.delete_outline_rounded,
-                tone: data.rawWastageToday > 0 ? AppTheme.low : null,
-              ),
+            StatTile(
+              label: 'Material loss',
+              value: Fmt.quantity(data.rawWastageToday),
+              unit: unit,
+              icon: Icons.delete_outline_rounded,
+              tone: data.rawWastageToday > 0 ? AppTheme.low : null,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Reusable collected',
-                value: Fmt.quantity(data.reusableCollectedToday),
-                unit: unit,
-                icon: Icons.recycling_outlined,
-                tone: AppTheme.good,
-              ),
+            StatTile(
+              label: 'Collected for reuse',
+              value: Fmt.quantity(data.reusableCollectedToday),
+              unit: unit,
+              icon: Icons.recycling_outlined,
+              tone: AppTheme.good,
             ),
           ],
         ),

@@ -2,19 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/routing/routes.dart';
+import '../../../core/session/refresh_all.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../auth/presentation/session_controller.dart';
-import '../../dashboard/data/dashboard_repository.dart';
-import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/data/settings_values.dart';
 import '../../masters/domain/masters.dart';
+import '../../masters/presentation/widgets/entry_form.dart';
 import '../../mixture/data/mixture_repository.dart';
 import '../data/production_repository.dart';
 import '../../../core/widgets/responsive.dart';
@@ -51,24 +53,23 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
   final _usedKg = TextEditingController();
   final _remarks = TextEditingController();
 
-  DateTime _entryDate = DateTime.now();
-
-  /// Set once somebody picks a date by hand, after which the shift stops
-  /// choosing it for them (A47).
-  bool _dateChosenByHand = false;
-
-  /// The entry [_attemptRef] was minted for, so a retry of the same entry
-  /// keeps its key and a corrected one does not (A48).
-  String? _attemptSignature;
+  /// The day picked by hand, or null while the date follows the shift (A47).
+  ///
+  /// Worked out each time rather than stored when the screen opened: this
+  /// screen is a tab that stays alive for days.
+  DateTime? _pickedDate;
 
   String? _shiftId;
+
+  /// Until somebody chooses a shift, it follows their assignment or the clock.
+  bool _shiftChosen = false;
+
   String? _pipeTypeId;
   String? _pipeSizeId;
 
-  /// The batch this run came out of (A37). Defaults to the most recent batch
-  /// on the machine, which is almost always the right one — the operator
-  /// charged it minutes ago.
-  String? _batchId;
+  /// The batch picked by hand (A37), or null for the newest on the machine,
+  /// which is almost always the right one — it was loaded minutes ago.
+  String? _pickedBatchId;
 
   /// The machine the operator says they are on (A40). Defaulted to the one they
   /// are assigned to, then theirs to change.
@@ -80,9 +81,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
   bool _submitting = false;
   String? _error;
 
-  /// One reference per attempt, reused on retry so a double tap on a bad
-  /// connection records a single entry (§47).
-  String? _attemptRef;
+  final _attempt = AttemptKey();
 
   @override
   void initState() {
@@ -114,7 +113,22 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
 
   /// Why the entry cannot be submitted yet, or null when it can. Shown under
   /// the button so a greyed-out Review never leaves anyone guessing.
-  String? _blocker(PipeProduct? product) {
+  String? _blocker(
+    PipeProduct? product,
+    AsyncValue<List<MixtureBatch>> batches,
+  ) {
+    // First, because nothing else on the form matters until it is done: the
+    // database refuses a run with no batch (DP012), and it used to say so only
+    // after every other field had been filled in and confirmed.
+    if (ref.read(productionRequiresBatchProvider)) {
+      final rows = batches.value;
+      if (rows == null) {
+        return batches.hasError
+            ? 'The material batches could not be loaded.'
+            : 'Loading the material batches…';
+      }
+      if (rows.isEmpty) return 'Record the material first.';
+    }
     if (_shiftId == null) return 'Choose the shift.';
     if (_pipeTypeId == null) return 'Choose the pipe type.';
     if (_pipeSizeId == null) return 'Choose the pipe size.';
@@ -134,10 +148,41 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
       controller.clear();
     }
     _wastageUsed = null;
-    _attemptRef = null;
-    _attemptSignature = null;
+    _attempt.clear();
     _error = null;
-    _dateChosenByHand = false;
+    // The next run is today's, from the newest batch, unless somebody says
+    // otherwise. Machine, shift and product stay: the next run is usually more
+    // of the same.
+    _pickedDate = null;
+    _pickedBatchId = null;
+  }
+
+  bool get _dirty =>
+      _wastageUsed != null ||
+      [_bundles, _bags, _scrap, _usedKg, _remarks]
+          .any((c) => c.text.trim().isNotEmpty);
+
+  /// A night shift belongs to the day it started (A47).
+  ///
+  /// At 02:00 the operator is finishing the shift that began at 18:00
+  /// yesterday, and that is the day the bundles count against — otherwise one
+  /// night lands on two dates and neither half reads as a shift. Once somebody
+  /// has picked a date, it is theirs.
+  DateTime _entryDate(List<Shift> shifts) {
+    if (_pickedDate != null) return _pickedDate!;
+    final shift = shifts.where((s) => s.id == _shiftId).firstOrNull;
+    return shift?.workingDate(ref.read(clockProvider)()) ??
+        ref.read(todayProvider);
+  }
+
+  Future<void> _refresh() async {
+    ref
+      ..invalidate(operatorMachinesProvider)
+      ..invalidate(machineBatchesProvider)
+      ..invalidate(shiftsProvider)
+      ..invalidate(pipeTypesProvider)
+      ..invalidate(pipeSizesProvider)
+      ..invalidate(productsProvider);
   }
 
   @override
@@ -147,9 +192,14 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
     // DP006; the factory moves people between machines during a shift, so that
     // refusal is gone and this asks instead.
     final mine = ref.watch(operatorMachinesProvider);
+    ref.listen(todayProvider, (_, _) {
+      // A date left over from yesterday, with nothing entered against it.
+      if (!_dirty && _pickedDate != null) setState(() => _pickedDate = null);
+    });
+    ref.watch(todayProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Production Entry')),
+      appBar: AppBar(title: const Text('Production entry')),
       body: PageBody(child: AsyncView<List<OperatorMachine>>(
         value: mine,
         onRetry: () => ref.invalidate(operatorMachinesProvider),
@@ -166,7 +216,10 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
           }
 
           final usual = machines.where((m) => m.isMine).firstOrNull;
-          _machineId ??= (usual ?? machines.first).machineId;
+          _machineId ??= MachinePickerCard.defaultFor(
+            machines.map((m) => m.asMachine).toList(growable: false),
+            usualMachineId: usual?.machineId,
+          );
           final chosen = machines
                   .where((m) => m.machineId == _machineId)
                   .firstOrNull ??
@@ -198,13 +251,23 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
         .where((p) => p.active)
         .toList(growable: false);
 
-    // Default to the shift on their own machine's assignment, but only while it
-    // is one that is in use. Editable either way: somebody covering a different
-    // shift says so.
-    if (_shiftId == null && shifts.any((s) => s.id == usual?.myShiftId)) {
-      _shiftId = usual!.myShiftId;
-      _dateFollowsShift(shifts);
+    // Their own machine's shift where they have one, otherwise the one the
+    // clock is in. Editable either way: somebody covering a different shift
+    // says so.
+    if (!_shiftChosen) {
+      _shiftId = shifts.where((s) => s.id == usual?.myShiftId).firstOrNull?.id ??
+          Shift.current(shifts, ref.read(clockProvider)())?.id;
     }
+    final date = _entryDate(shifts);
+
+    final batches = ref.watch(machineBatchesProvider(chosen.machineId));
+    ref.watch(productionRequiresBatchProvider);
+    // Newest first, so without a choice it is the batch just loaded — and it
+    // moves on by itself when another one is.
+    final batch = batches.value
+            ?.where((b) => b.id == _pickedBatchId)
+            .firstOrNull ??
+        batches.value?.firstOrNull;
 
     // Type -> size is the product mapping (A24): offer only the sizes this type
     // is actually made in.
@@ -221,24 +284,29 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
     final product = _product(products);
     final bagsAllowed = product?.hasBagPacking ?? false;
     final pipes = product?.pipesFor(bundles: _bundleCount, bags: _bagCount);
+    final blocker = _blocker(product, batches);
 
     return Column(
       children: [
         Expanded(
-          child: ListView(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
-              _MachineCard(
-                machines: machines,
+              MachinePickerCard(
+                machines:
+                    machines.map((m) => m.asMachine).toList(growable: false),
                 selectedId: chosen.machineId,
                 usualMachineId: usual?.machineId,
-                date: _entryDate,
-                onPickDate: _pickDate,
+                date: date,
+                onPickDate: () => _pickDate(date),
                 onSelect: (id) => setState(() {
                   _machineId = id;
                   // The batch belongs to a machine, so changing machine drops
                   // a batch that was charged into a different one.
-                  _batchId = null;
+                  _pickedBatchId = null;
                 }),
               ),
 
@@ -246,9 +314,11 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
               const _Label(text: 'Material batch'),
               const SizedBox(height: 8),
               _BatchPicker(
-                machineId: chosen.machineId,
-                selected: _batchId,
-                onSelect: (id) => setState(() => _batchId = id),
+                batches: batches,
+                selected: batch?.id,
+                onSelect: (id) => setState(() => _pickedBatchId = id),
+                onRetry: () => ref
+                    .invalidate(machineBatchesProvider(chosen.machineId)),
               ),
 
               const SizedBox(height: 20),
@@ -261,7 +331,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
                 selected: _shiftId,
                 onSelect: (id) => setState(() {
                   _shiftId = id;
-                  _dateFollowsShift(shifts);
+                  _shiftChosen = true;
                 }),
               ),
 
@@ -337,40 +407,22 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
                             ? null
                             : bagsAllowed
                                 ? '${product.pipesPerBag} pipes each'
-                                // Bags are refused until somebody says how
-                                // many pipes are in one, because the database
-                                // cannot weigh a bag without it (A26). That
-                                // reads as "this product has no bags", which
-                                // is indistinguishable from "nobody has set it
-                                // up" — so it says which.
-                                : 'No pipes-per-bag set for this product',
+                                // Not "this product has no bags": bags are
+                                // refused until somebody says how many pipes
+                                // are in one (A26), and that can be fixed.
+                                : 'Bags not set up',
                       ),
                     ),
                   ),
                 ],
               ),
-              // ...and who can change it. This screen lives under /op, so the
-              // person reading it cannot open Settings themselves; a link
-              // would be a door they are not allowed through. Naming the
-              // person who can is the part that actually ends the dead end.
               if (product != null && !bagsAllowed) ...[
                 const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.info_outline_rounded,
-                        size: 16, color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Bundles can still be recorded. To record bags, ask an '
-                        'administrator to set "Pipes per bag" for '
-                        '${product.sku} under More → Configuration → Products.',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ),
-                  ],
+                // Whoever reads this cannot open Configuration themselves, so
+                // it names who can.
+                const _Hint(
+                  'To record bags, ask an administrator to set "Pipes per '
+                  'bag" for this product.',
                 ),
               ],
               if (pipes != null && pipes > 0) ...[
@@ -385,11 +437,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
               const SizedBox(height: 24),
               const _Label(text: 'Was wastage material used?'),
               const SizedBox(height: 4),
-              Text(
-                'Recycled or reground material fed into this run.',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
+              const _Hint('Regrind or other recycled material.'),
               const SizedBox(height: 10),
               SegmentedButton<bool>(
                 key: const Key('wastage-used'),
@@ -422,9 +470,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
                   autofocus: true,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,3}')),
-                  ],
+                  inputFormatters: kilogramInput,
                   decoration: InputDecoration(
                     labelText: 'Wastage material used',
                     hintText: '0.0',
@@ -449,9 +495,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
                 decoration: InputDecoration(
                   hintText: '0.00',
                   suffixText: unit,
-                  helperText: 'Offcuts and purge from this run. It does not '
-                      'reduce the quantity above.',
-                  helperMaxLines: 2,
+                  helperText: 'Does not reduce the quantity above.',
                 ),
               ),
 
@@ -462,88 +506,32 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
                 controller: _remarks,
                 maxLines: 2,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  hintText: 'Anything worth noting about this run',
-                ),
               ),
 
               if (_error != null) ...[
                 const SizedBox(height: 20),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.error_outline_rounded,
-                          size: 20, color: scheme.onErrorContainer),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _error!,
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(color: scheme.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                FormErrorCard(_error!),
               ],
             ],
+            ),
           ),
         ),
         _SubmitBar(
           bundles: _bundleCount,
           bags: _bagCount,
-          blocker: _blocker(product),
+          blocker: blocker,
           busy: _submitting,
-          onSubmit: _blocker(product) == null
-              ? () => _review(context, chosen, product!)
+          onSubmit: blocker == null
+              ? () => _review(context, chosen, product!, batch, date)
               : null,
         ),
       ],
     );
   }
 
-  /// A night shift belongs to the day it started (A47).
-  ///
-  /// At 02:00 the operator is finishing the shift that began at 18:00
-  /// yesterday, and that is the day the bundles count against — otherwise one
-  /// night lands on two dates and neither half reads as a shift. Only touched
-  /// while the date is still the form's own: once somebody has picked one, it
-  /// is theirs.
-  void _dateFollowsShift(List<Shift> shifts) {
-    if (_dateChosenByHand) return;
-    final shift = shifts.where((s) => s.id == _shiftId).firstOrNull;
-    if (shift == null) return;
-    _entryDate = shift.workingDate(DateTime.now());
-  }
-
-  Future<void> _pickDate() async {
-    final days = ref.read(entryBackdatingDaysProvider);
-    final today = DateTime.now();
-    final earliest = DateTime(today.year, today.month, today.day)
-        .subtract(Duration(days: days));
-    final picked = await showDatePicker(
-      context: context,
-      // The form may have moved the date back a day for a night shift, which
-      // would sit outside the range if the window is set to today only.
-      initialDate: _entryDate.isBefore(earliest) ? earliest : _entryDate,
-      // Backdating a shift is routine; recording tomorrow's output is not.
-      // Both ends are the database's rule (A46), read from the same setting
-      // rather than hard-coded here as well.
-      firstDate: earliest,
-      lastDate: today,
-    );
-    if (picked != null) {
-      setState(() {
-        _entryDate = picked;
-        _dateChosenByHand = true;
-      });
-    }
+  Future<void> _pickDate(DateTime current) async {
+    final picked = await pickEntryDate(context, ref, current);
+    if (picked != null) setState(() => _pickedDate = picked);
   }
 
   /// §44: a confirmation summary before anything is written.
@@ -551,6 +539,8 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
     BuildContext context,
     OperatorMachine chosen,
     PipeProduct product,
+    MixtureBatch? batch,
+    DateTime date,
   ) async {
     final shifts = ref.read(shiftsProvider).value ?? const <Shift>[];
     final shiftName =
@@ -563,7 +553,8 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
         operator: ref.read(currentUserProvider)?.name ?? '—',
         shift: shiftName,
         product: product,
-        date: _entryDate,
+        date: date,
+        batch: batch,
         bundles: _bundleCount,
         bags: _bagCount,
         wastageUsedKg: _wastageUsed == true ? _usedWastageKg : null,
@@ -573,32 +564,19 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
     );
 
     if (confirmed != true || !mounted) return;
-    await _submit(chosen);
+    await _submit(chosen, batch, date);
   }
 
-  Future<void> _submit(OperatorMachine chosen) async {
-    // What is about to be sent, as one string. The attempt key is tied to it.
-    //
-    // Keeping one key across retries is what makes a retry safe: if the first
-    // attempt reached the database and only the reply was lost, the second is
-    // recognised and nothing is counted twice. But that only holds while the
-    // entry is the same entry. Somebody who gets an error, corrects the bundle
-    // count and sends it again means a different thing by it — and reusing the
-    // key there would have the database answer "already recorded" and throw
-    // the correction away, under a message saying all was well.
-    final signature = [
-      chosen.machineId, _shiftId, _pipeTypeId, _pipeSizeId,
-      _bundleCount, _bagCount, _scrapKg, _wastageUsed, _usedWastageKg,
-      _entryDate.toIso8601String(), _batchId, _remarks.text.trim(),
-    ].join('|');
+  Future<void> _submit(
+    OperatorMachine chosen,
+    MixtureBatch? batch,
+    DateTime date,
+  ) async {
+    final remarks = _remarks.text.trim();
 
     setState(() {
       _submitting = true;
       _error = null;
-      if (_attemptRef == null || _attemptSignature != signature) {
-        _attemptRef = const Uuid().v4();
-        _attemptSignature = signature;
-      }
     });
 
     try {
@@ -609,21 +587,22 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
             pipeSizeId: _pipeSizeId!,
             bundleQuantity: _bundleCount,
             bagQuantity: _bagCount,
-            clientRef: _attemptRef!,
-            entryDate: _entryDate,
+            clientRef: _attempt.forEntry([
+              chosen.machineId, _shiftId, _pipeTypeId, _pipeSizeId,
+              _bundleCount, _bagCount, _scrapKg, _wastageUsed, _usedWastageKg,
+              Fmt.isoDate(date), batch?.id, remarks,
+            ]),
+            entryDate: date,
             wastageQuantity: _scrapKg,
             wastageUsed: _wastageUsed == true,
             wastageUsedKg: _wastageUsed == true ? _usedWastageKg : null,
-            remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
-            mixtureEntryId: _batchId,
+            remarks: remarks.isEmpty ? null : remarks,
+            mixtureEntryId: batch?.id,
           );
 
       if (!mounted) return;
 
-      invalidateStock(ref);
-      ref.invalidate(productsProvider);
-      ref.invalidate(operatorDashboardProvider);
-      ref.invalidate(myProductionProvider);
+      refreshAfterEntry(ref);
 
       final added = [
         if (result.bundleQuantity > 0) Fmt.bundles(result.bundleQuantity),
@@ -647,7 +626,7 @@ class _ProductionEntryScreenState extends ConsumerState<ProductionEntryScreen> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = error.message;
+        _error = entryErrorMessage(error);
       });
     }
   }
@@ -735,91 +714,6 @@ class _ChoiceRow extends StatelessWidget {
   }
 }
 
-/// Which machine the operator is on, and which day (A40).
-///
-/// This used to state the machine as a fact, because the operator could only
-/// record for the one they were assigned to. It asks now. Their usual machine
-/// is marked and selected, so the common case is still one glance and no taps.
-class _MachineCard extends StatelessWidget {
-  const _MachineCard({
-    required this.machines,
-    required this.selectedId,
-    required this.usualMachineId,
-    required this.date,
-    required this.onPickDate,
-    required this.onSelect,
-  });
-
-  final List<OperatorMachine> machines;
-  final String selectedId;
-  final String? usualMachineId;
-  final DateTime date;
-  final VoidCallback onPickDate;
-  final ValueChanged<String> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.precision_manufacturing_outlined,
-                    color: scheme.primary, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Machine',
-                    style: theme.textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: onPickDate,
-                  icon: const Icon(Icons.event_outlined, size: 18),
-                  label: Text(Fmt.relativeDay(date)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            // A Wrap, not a Row: a factory with eight machines would overflow
-            // a phone, and the number of machines is the factory's to change.
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final machine in machines)
-                  ChoiceChip(
-                    label: Text(machine.machineId == usualMachineId
-                        ? '${machine.name} · yours'
-                        : machine.name),
-                    selected: machine.machineId == selectedId,
-                    onSelected: (_) => onSelect(machine.machineId),
-                  ),
-              ],
-            ),
-            if (usualMachineId != null && selectedId != usualMachineId) ...[
-              const SizedBox(height: 10),
-              Text(
-                'Not your usual machine — that is fine, the entry is recorded '
-                'against the one you picked.',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _SubmitBar extends StatelessWidget {
   const _SubmitBar({
     required this.bundles,
@@ -877,7 +771,7 @@ class _SubmitBar extends StatelessWidget {
                     if (blocker != null)
                       Text(
                         blocker!,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall
                             ?.copyWith(color: scheme.onSurfaceVariant),
@@ -912,6 +806,7 @@ class _ConfirmSheet extends StatelessWidget {
     required this.shift,
     required this.product,
     required this.date,
+    required this.batch,
     required this.bundles,
     required this.bags,
     required this.wastageUsedKg,
@@ -924,16 +819,37 @@ class _ConfirmSheet extends StatelessWidget {
   final String shift;
   final PipeProduct product;
   final DateTime date;
+  final MixtureBatch? batch;
   final int bundles;
   final int bags;
   final double? wastageUsedKg;
   final double scrap;
   final String unit;
 
+  /// Pipe cannot weigh more than what went into the machine. A slipped finger
+  /// turns 99 bundles into 99,999, and a saved entry cannot be taken back, so
+  /// the two weights are compared before it is.
+  ///
+  /// A warning and not a refusal: bundle weights are nominal, and a tenth over
+  /// is ordinary. Null when the figures are believable.
+  static String? _unlikely(MixtureBatch? batch, double outputKg) {
+    if (batch == null || outputKg <= batch.leftKg + batch.chargedKg * 0.1) {
+      return null;
+    }
+    final weight = 'This weighs about ${Fmt.quantity(outputKg.round())} kg,';
+    return batch.hasProduction
+        ? '$weight but only ${Fmt.quantity(batch.leftKg.round())} kg of this '
+            'batch is left. Check the quantity and the batch.'
+        : '$weight but the batch was only ${Fmt.quantity(batch.chargedKg)} kg. '
+            'Check the quantity.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pipes = product.pipesFor(bundles: bundles, bags: bags);
+    final weight = product.weightFor(bundles: bundles, bags: bags);
+    final warning = _unlikely(batch, weight + scrap);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -962,6 +878,12 @@ class _ConfirmSheet extends StatelessWidget {
           _Line(label: 'Machine', value: machine),
           _Line(label: 'Operator', value: operator),
           _Line(label: 'Shift', value: shift),
+          if (batch != null)
+            _Line(
+              label: 'Material batch',
+              value: '${Fmt.relativeDay(batch!.entryDate)} · '
+                  '${Fmt.quantity(batch!.chargedKg)} kg',
+            ),
           _Line(label: 'Pipe type', value: product.pipeTypeName),
           _Line(label: 'Pipe size', value: product.pipeSizeName),
           const Divider(height: 24),
@@ -969,6 +891,8 @@ class _ConfirmSheet extends StatelessWidget {
           _Line(label: 'Bags', value: Fmt.count(bags), bold: true),
           if (pipes != null && pipes > 0)
             _Line(label: 'Pipes in total', value: Fmt.count(pipes)),
+          if (weight > 0)
+            _Line(label: 'Weight', value: '≈ ${Fmt.quantity(weight.round())} kg'),
           _Line(
             label: 'Wastage material used',
             value: wastageUsedKg == null
@@ -977,13 +901,21 @@ class _ConfirmSheet extends StatelessWidget {
           ),
           if (scrap > 0)
             _Line(label: 'Scrap generated', value: '${Fmt.quantity(scrap)} $unit'),
+          if (warning != null) ...[
+            const SizedBox(height: 12),
+            InlineBanner(
+              message: warning,
+              icon: Icons.warning_amber_rounded,
+              color: AppTheme.critical,
+            ),
+          ],
           const SizedBox(height: 22),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
                   onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Cancel'),
+                  child: Text(warning == null ? 'Cancel' : 'Go back'),
                 ),
               ),
               const SizedBox(width: 12),
@@ -991,7 +923,9 @@ class _ConfirmSheet extends StatelessWidget {
                 flex: 2,
                 child: FilledButton(
                   onPressed: () => Navigator.of(context).pop(true),
-                  child: const Text('Confirm production'),
+                  child: Text(
+                    warning == null ? 'Confirm production' : 'Save anyway',
+                  ),
                 ),
               ),
             ],
@@ -1050,27 +984,35 @@ class _Line extends StatelessWidget {
 ///
 /// With no batch at all the answer is not a disabled dropdown but a way out:
 /// the Material tab, which is where the operator has to go anyway.
-class _BatchPicker extends ConsumerWidget {
+class _BatchPicker extends StatelessWidget {
   const _BatchPicker({
-    required this.machineId,
+    required this.batches,
     required this.selected,
     required this.onSelect,
+    required this.onRetry,
   });
 
-  final String machineId;
+  final AsyncValue<List<MixtureBatch>> batches;
   final String? selected;
   final ValueChanged<String?> onSelect;
+  final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final batches = ref.watch(machineBatchesProvider(machineId));
 
     return batches.when(
       loading: () => const LinearProgressIndicator(minHeight: 2),
-      error: (error, stack) => Text(
-        ErrorMapper.map(error, stack).message,
-        style: TextStyle(color: scheme.error),
+      error: (error, stack) => Row(
+        children: [
+          Expanded(
+            child: Text(
+              ErrorMapper.map(error, stack).message,
+              style: TextStyle(color: scheme.error),
+            ),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Try again')),
+        ],
       ),
       data: (rows) {
         if (rows.isEmpty) {
@@ -1087,8 +1029,7 @@ class _BatchPicker extends ConsumerWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'No material recorded for this machine yet. Record what '
-                    'went in first — production is linked to it.',
+                    'No material recorded for this machine yet.',
                     style: TextStyle(color: scheme.onErrorContainer),
                   ),
                 ),
@@ -1102,15 +1043,9 @@ class _BatchPicker extends ConsumerWidget {
           );
         }
 
-        // Newest first, so the default is the batch just charged.
-        final value = selected ?? rows.first.id;
-        if (selected == null) {
-          WidgetsBinding.instance
-              .addPostFrameCallback((_) => onSelect(rows.first.id));
-        }
-
         return DropdownButtonFormField<String>(
-          initialValue: value,
+          key: const Key('batch'),
+          initialValue: selected,
           isExpanded: true,
           decoration: const InputDecoration(border: OutlineInputBorder()),
           items: [

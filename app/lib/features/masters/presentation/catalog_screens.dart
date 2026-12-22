@@ -36,7 +36,6 @@ class ShiftsScreen extends ConsumerWidget {
 
     return MasterScaffold<Shift>(
       title: 'Shifts',
-      subtitle: 'Morning and Night',
       items: shifts,
       emptyMessage: 'No shifts defined.',
       emptyIcon: Icons.schedule_outlined,
@@ -88,8 +87,7 @@ class ShiftsScreen extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Text(
-              'This shift crosses midnight. That is supported — an entry is '
-              'recorded against the date the shift started.',
+              'Entries count for the day the shift started.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -149,8 +147,7 @@ class _ShiftNote extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'The factory runs two shifts. Their timings can be adjusted; '
-              'shifts cannot be added or removed.',
+              'Timings can be changed. Shifts cannot be added or removed.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -245,7 +242,9 @@ class PipeTypesScreen extends ConsumerWidget {
 
   Future<void> _edit(
       BuildContext context, WidgetRef ref, PipeType? existing) async {
-    final materials = ref.read(rawMaterialsProvider).value ?? const [];
+    final materials =
+        await loadForForm(context, () => ref.read(rawMaterialsProvider.future));
+    if (materials == null || !context.mounted) return;
     final recycled = materials.where((m) => m.isRecycled).toList();
 
     final code = TextEditingController(text: existing?.code ?? '');
@@ -268,8 +267,7 @@ class PipeTypesScreen extends ConsumerWidget {
         SheetDropdown<String>(
           label: 'Regrind pool',
           value: poolId,
-          helper: 'Where shredded pipe of this type returns to. Keeping a pool '
-              'per grade stops black regrind ending up in a white pipe.',
+          helper: 'Where shredded pipe of this type goes.',
           items: [
             const DropdownMenuItem(value: null, child: Text('Not set')),
             for (final m in recycled)
@@ -328,7 +326,7 @@ class PipeSizesScreen extends ConsumerWidget {
         title: Text(size.name),
         subtitle: Text([
           size.code,
-          if (size.diameterMm != null) '⌀ ${Fmt.quantity(size.diameterMm)} mm',
+          if (size.diameterMm != null) '${Fmt.quantity(size.diameterMm)} mm',
           if (size.lengthM != null) '${Fmt.quantity(size.lengthM)} m',
           if (size.description != null) size.description!,
         ].join(' · ')),
@@ -347,10 +345,10 @@ class PipeSizesScreen extends ConsumerWidget {
     final diameter = TextEditingController(
       text: existing?.diameterMm == null
           ? ''
-          : Fmt.quantity(existing!.diameterMm),
+          : Fmt.plainAmount(existing!.diameterMm!),
     );
     final length = TextEditingController(
-      text: existing?.lengthM == null ? '' : Fmt.quantity(existing!.lengthM),
+      text: existing?.lengthM == null ? '' : Fmt.plainAmount(existing!.lengthM!),
     );
     final order =
         TextEditingController(text: (existing?.sortOrder ?? 0).toString());
@@ -438,7 +436,6 @@ class RawMaterialsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return MasterScaffold<RawMaterial>(
       title: 'Raw materials',
-      subtitle: 'Including regrind pools',
       items: ref.watch(rawMaterialsProvider),
       addLabel: 'Material',
       emptyMessage: 'No materials defined.',
@@ -471,15 +468,17 @@ class RawMaterialsScreen extends ConsumerWidget {
 
   Future<void> _edit(
       BuildContext context, WidgetRef ref, RawMaterial? existing) async {
-    final categories =
-        await ref.read(mastersRepositoryProvider).rawMaterialCategories();
-    if (!context.mounted) return;
+    final categories = await loadForForm(
+      context,
+      ref.read(mastersRepositoryProvider).rawMaterialCategories,
+    );
+    if (categories == null || !context.mounted) return;
 
     final code = TextEditingController(text: existing?.code ?? '');
     final name = TextEditingController(text: existing?.name ?? '');
     final unit = TextEditingController(text: existing?.unit ?? 'kg');
     final minimum = TextEditingController(
-      text: existing == null ? '0' : Fmt.quantity(existing.minimumStock),
+      text: existing == null ? '0' : Fmt.plainAmount(existing.minimumStock),
     );
     var category = existing?.category ??
         (categories.isEmpty ? null : categories.first['code'] as String);
@@ -496,8 +495,7 @@ class RawMaterialsScreen extends ConsumerWidget {
           label: 'Category',
           value: category,
           required: true,
-          helper: 'RECYCLED marks a regrind pool. Shredded pipe can only be '
-              'returned to a recycled material.',
+          helper: 'Choose Recycled for regrind.',
           items: [
             for (final c in categories)
               DropdownMenuItem(
@@ -513,11 +511,10 @@ class RawMaterialsScreen extends ConsumerWidget {
         SheetField(controller: unit, label: 'Unit', required: true),
         SheetField(
           controller: minimum,
-          label: 'Low-stock threshold',
+          label: 'Reorder level',
           required: true,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          helper: 'Zero disables the alert — normal for regrind, which is '
-              'expected to run out.',
+          helper: 'You are alerted at or below this. 0 means no alert.',
           validator: (value) {
             final parsed = double.tryParse((value ?? '').trim());
             if (parsed == null) return 'Enter a number';

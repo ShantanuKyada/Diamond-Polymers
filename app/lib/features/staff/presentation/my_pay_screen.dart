@@ -34,7 +34,7 @@ class MyPayScreen extends ConsumerWidget {
       body: PageBody(child: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(myAdvanceProvider);
-          await ref.read(myPayslipsProvider.future);
+          return ref.refresh(myPayslipsProvider.future);
         },
         child: AsyncView<List<Payslip>>(
           value: payslips,
@@ -70,27 +70,22 @@ class _Body extends ConsumerWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: owed > 0 ? 'Owed to you' : 'Nothing owed',
-                value: Fmt.money(owed, symbol: symbol),
-                icon: Icons.account_balance_wallet_outlined,
-                tone: owed > 0 ? AppTheme.low : AppTheme.good,
-              ),
+            StatTile(
+              label: owed > 0 ? 'Owed to you' : 'Nothing owed',
+              value: Fmt.money(owed, symbol: symbol),
+              icon: Icons.account_balance_wallet_outlined,
+              tone: owed > 0 ? AppTheme.low : AppTheme.good,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Advance to repay',
-                value: Fmt.money(advance?.outstandingAdvance ?? 0,
-                    symbol: symbol),
-                icon: Icons.savings_outlined,
-                tone: (advance?.outstandingAdvance ?? 0) > 0
-                    ? AppTheme.low
-                    : AppTheme.good,
-              ),
+            StatTile(
+              label: 'Advance to repay',
+              value: Fmt.money(advance?.outstandingAdvance ?? 0,
+                  symbol: symbol),
+              icon: Icons.savings_outlined,
+              tone: (advance?.outstandingAdvance ?? 0) > 0
+                  ? AppTheme.low
+                  : AppTheme.good,
             ),
           ],
         ),
@@ -128,10 +123,8 @@ class _Body extends ConsumerWidget {
           const SizedBox(height: 48),
           EmptyView(
             message: rows.isEmpty
-                ? 'No payslips yet. One appears here after the office works '
-                    'out the month.'
-                : 'This month is still being worked out. It appears here once '
-                    'the office has finished it.',
+                ? 'No payslips yet.'
+                : 'This month\'s payslip is not ready yet.',
             icon: Icons.payments_outlined,
           ),
         ] else ...[
@@ -142,8 +135,7 @@ class _Body extends ConsumerWidget {
           ],
           const SizedBox(height: 4),
           Text(
-            'If a figure here does not look right, speak to the office — they '
-            'can see the same record.',
+            'Something wrong? Speak to the office.',
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),

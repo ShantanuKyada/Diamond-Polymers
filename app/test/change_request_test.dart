@@ -66,8 +66,11 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  Future<void> signIn(WidgetTester tester, String email) async {
-    await tester.pumpWidget(demoScope(withSampleData: true, child: const DiamondPolymersApp()));
+  Future<void> signIn(WidgetTester tester, String email,
+      {DemoStore? store}) async {
+    store?.signedInProfileId = null;
+    await tester.pumpWidget(demoScope(
+        withSampleData: true, store: store, child: const DiamondPolymersApp()));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, 'Email'), email);
     await tester.enterText(
@@ -146,7 +149,7 @@ void main() {
       expect(find.textContaining('Not your usual machine'), findsOneWidget);
     });
 
-    testWidgets('home shows attendance in place of material entry (A33)',
+    testWidgets('home shows attendance and both entries, material first (A33)',
         (tester) async {
       tallScreen(tester);
       await signIn(tester, 'ravi@diamondpolymers.local');
@@ -156,7 +159,13 @@ void main() {
       expect(find.text('Checked in'), findsOneWidget);
       expect(find.text('Checked out'), findsOneWidget);
       expect(find.text('This week'), findsOneWidget);
-      expect(find.text('Production Entry'), findsOneWidget);
+      // A run is recorded against the material that fed it, so that comes first.
+      expect(find.text('Material entry'), findsOneWidget);
+      expect(find.text('Production entry'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Material entry')).dy,
+        lessThan(tester.getTopLeft(find.text('Production entry')).dy),
+      );
     });
 
     testWidgets('production offers bags only where the product is bagged',
@@ -184,7 +193,9 @@ void main() {
       // Says WHY it is disabled, and what to do about it. "Not packed in bags"
       // read as a property of the product, when it is really an empty field —
       // and an operator cannot tell those apart (A42).
-      expect(find.text('No pipes-per-bag set for this product'), findsOneWidget);
+      expect(find.text('Bags not set up'), findsOneWidget);
+      expect(find.textContaining('ask an administrator to set "Pipes per bag"'),
+          findsOneWidget);
 
       // Size 1 is packed in bags of 20.
       await tester.tap(find.textContaining('Size 1'));
@@ -203,7 +214,18 @@ void main() {
     testWidgets('the wastage question gates the kilograms field (A28)',
         (tester) async {
       tallScreen(tester);
-      await signIn(tester, 'ravi@diamondpolymers.local');
+      // A run needs a batch behind it (A37), and the form asks for that first.
+      final store = DemoStore(withSampleData: true)
+        ..signedInProfileId = DemoStore.raviId;
+      await tester.runAsync(() => DemoMixtureRepository(store).consume(
+            machineId: DemoStore.machine1,
+            shiftId: DemoStore.shiftMorning,
+            lines: const [
+              MixtureLine(rawMaterialId: DemoStore.raizinId, quantity: 200),
+            ],
+            clientRef: 'wastage-question-batch',
+          ));
+      await signIn(tester, 'ravi@diamondpolymers.local', store: store);
 
       await tester.tap(find.descendant(
           of: find.byType(NavigationBar), matching: find.text('Production')));
@@ -300,7 +322,7 @@ void main() {
       expect(find.text('Ravi K.'), findsWidgets);
       expect(find.text('+919876543210'), findsOneWidget);
       // Role and employee code are unchanged.
-      expect(find.text('Machine Operator'), findsOneWidget);
+      expect(find.text('Operator'), findsOneWidget);
       expect(find.text('EMP-101'), findsOneWidget);
     });
   });

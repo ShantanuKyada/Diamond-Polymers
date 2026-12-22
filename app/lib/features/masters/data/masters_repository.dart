@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/session_controller.dart';
 import '../domain/masters.dart';
 
 /// Master data access for Phase 2 (§32).
@@ -543,6 +544,7 @@ class MastersRepository {
 }
 
 final mastersRepositoryProvider = Provider<MastersRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return MastersRepository(ref.watch(supabaseClientProvider));
 });
 
@@ -579,13 +581,13 @@ final staffProvider = FutureProvider<List<StaffMember>>((ref) {
   return ref.watch(mastersRepositoryProvider).staff();
 });
 
-/// The machines the signed-in operator may work on (A40). All of the running
-/// ones; the entry forms default to the assigned one where there is one.
 /// Every role the factory has (A41).
 final employeeTypesProvider = FutureProvider<List<EmployeeType>>((ref) {
   return ref.watch(mastersRepositoryProvider).employeeTypes();
 });
 
+/// The machines the signed-in operator may work on (A40). All of the running
+/// ones; the entry forms default to the assigned one where there is one.
 final operatorMachinesProvider =
     FutureProvider<List<OperatorMachine>>((ref) async {
   return ref.watch(mastersRepositoryProvider).machinesForOperator();
@@ -616,5 +618,6 @@ void invalidateMasters(WidgetRef ref) {
     ..invalidate(rawMaterialsProvider)
     ..invalidate(staffProvider)
     ..invalidate(assignmentsProvider)
+    ..invalidate(operatorMachinesProvider)
     ..invalidate(settingsProvider);
 }

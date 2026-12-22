@@ -97,14 +97,33 @@ class Shift {
   /// counts it against the day it started. Without this, every night splits
   /// across two days in every report, and the halves never add up to a shift.
   ///
-  /// Only the small hours are moved back: at 20:00 the shift started today.
+  /// Work is often written down after the shift is over, so the morning still
+  /// belongs to the night that has just ended: at 06:10 the only night there
+  /// has been is last night's. Between one night and the next the nearer one
+  /// wins, so a batch loaded at 17:50 counts towards the night about to start.
   DateTime workingDate(DateTime now) {
-    if (!crossesMidnight) return DateTime(now.year, now.month, now.day);
-    final minutesNow = now.hour * 60 + now.minute;
     final today = DateTime(now.year, now.month, now.day);
-    return minutesNow < _minutes(endTime)
-        ? today.subtract(const Duration(days: 1))
+    if (!crossesMidnight) return today;
+    final halfway = (_minutes(endTime) + _minutes(startTime)) ~/ 2;
+    return now.hour * 60 + now.minute < halfway
+        ? DateTime(now.year, now.month, now.day - 1)
         : today;
+  }
+
+  /// Whether [now] falls inside this shift.
+  bool covers(DateTime now) {
+    final minutes = now.hour * 60 + now.minute;
+    final start = _minutes(startTime);
+    final end = _minutes(endTime);
+    return start < end
+        ? minutes >= start && minutes < end
+        : minutes >= start || minutes < end;
+  }
+
+  /// The shift the clock is in, so the usual case needs no tap.
+  static Shift? current(Iterable<Shift> shifts, DateTime now) {
+    final active = shifts.where((s) => s.active);
+    return active.where((s) => s.covers(now)).firstOrNull ?? active.firstOrNull;
   }
 
   /// "06:00:00" and "06:00" both arrive here; anything unparseable is treated
@@ -239,6 +258,15 @@ class PipeProduct {
   /// Bags can be produced and dispatched only once the database can weigh one,
   /// which needs both pipe counts (A26).
   bool get hasBagPacking => pipesPerBag != null && pipesPerBundle != null;
+
+  /// What a quantity weighs, the way the database works it out: a bag weighs
+  /// its share of a bundle, pipe for pipe (A26).
+  double weightFor({int bundles = 0, int bags = 0}) {
+    final bag = hasBagPacking && pipesPerBundle! > 0
+        ? bundleWeightKg * pipesPerBag! / pipesPerBundle!
+        : 0.0;
+    return bundles * bundleWeightKg + bags * bag;
+  }
 
   /// The individual pipes a quantity represents, when the mapping allows it.
   int? pipesFor({int bundles = 0, int bags = 0}) {

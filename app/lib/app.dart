@@ -1,16 +1,91 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/config/app_config.dart';
 import 'core/routing/app_router.dart';
+import 'core/session/refresh_all.dart';
 import 'core/theme/app_theme.dart';
+import 'core/utils/clock.dart';
 
-class DiamondPolymersApp extends ConsumerWidget {
+class DiamondPolymersApp extends ConsumerStatefulWidget {
   const DiamondPolymersApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DiamondPolymersApp> createState() => _DiamondPolymersAppState();
+}
+
+/// Keeps the app on the right day, with current figures.
+///
+/// These phones are not restarted between shifts. Without this the dashboard
+/// went on showing yesterday until somebody closed the app, and an entry made
+/// in the morning was dated the day before.
+class _DiamondPolymersAppState extends ConsumerState<DiamondPolymersApp>
+    with WidgetsBindingObserver {
+  /// How long out of sight before the figures are worth fetching again. Short
+  /// enough to matter, long enough that answering a call does not count.
+  static const _staleAfter = Duration(minutes: 2);
+
+  Timer? _midnight;
+  DateTime? _hiddenAt;
+
+  DateTime _now() => ref.read(clockProvider)();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _waitForMidnight();
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _waitForMidnight() {
+    _midnight?.cancel();
+    final now = _now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    // A second past, so a clock that is a touch slow is safely into the day.
+    _midnight = Timer(next.difference(now) + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      ref.read(todayProvider.notifier).refresh();
+      _waitForMidnight();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _hiddenAt ??= _now();
+      case AppLifecycleState.resumed:
+        final hiddenAt = _hiddenAt;
+        _hiddenAt = null;
+        final day = ref.read(todayProvider);
+        ref.read(todayProvider.notifier).refresh();
+        // A timer does not run while the phone sleeps, so it is set again.
+        _waitForMidnight();
+        // A new day refreshes everything by itself, below.
+        if (day == ref.read(todayProvider) &&
+            hiddenAt != null &&
+            _now().difference(hiddenAt) >= _staleAfter) {
+          refreshAllData(ref);
+        }
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    ref.listen(todayProvider, (_, _) => refreshAllData(ref));
+    followSignedInPerson(ref);
 
     return MaterialApp.router(
       title: AppConfig.factoryName,

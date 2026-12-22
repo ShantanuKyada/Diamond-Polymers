@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/panels.dart';
 import '../data/masters_repository.dart';
 import '../domain/masters.dart';
@@ -24,7 +23,6 @@ class EmployeeRolesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return MasterScaffold<EmployeeType>(
       title: 'Employee roles',
-      subtitle: 'What kinds of people work here',
       items: ref.watch(employeeTypesProvider),
       addLabel: 'Role',
       emptyMessage: 'No roles defined.',
@@ -93,16 +91,11 @@ class EmployeeRolesScreen extends ConsumerWidget {
           label: 'Role name',
           hint: 'Supervisor',
           required: true,
-          helper: existing == null
-              ? 'A short code is made from this automatically.'
-              : 'Renaming is safe — everything refers to the code '
-                  '${existing.code}, which does not change.',
         ),
         SheetField(
           controller: description,
           label: 'Description',
           maxLines: 2,
-          helper: 'Shown to whoever is filling in an employee\'s details.',
         ),
         SwitchListTile(
           value: runsMachines,
@@ -119,10 +112,8 @@ class EmployeeRolesScreen extends ConsumerWidget {
             existing?.isSystem == true
                 ? 'The built-in Operator role always runs machines.'
                 : runsMachines
-                    ? 'Gets Material and Production, and can be put on a '
-                        'machine.'
-                    : 'On the payroll only — no machine screens, and cannot be '
-                        'put on a machine.',
+                    ? 'Can record material and production.'
+                    : 'On the payroll only.',
           ),
           contentPadding: EdgeInsets.zero,
         ),
@@ -140,24 +131,12 @@ class EmployeeRolesScreen extends ConsumerWidget {
               existing.isSystem
                   ? 'The built-in Operator role cannot be switched off.'
                   : existing.activeStaff > 0
-                      ? '${existing.activeStaff} people are on this role. Move '
-                          'them to another one before switching it off.'
-                      : 'Switching it off keeps the role and its history, and '
-                          'stops anybody new being put on it.',
+                      ? 'Move its ${existing.activeStaff} '
+                          '${existing.activeStaff == 1 ? 'person' : 'people'} '
+                          'to another role first.'
+                      : 'Off stops anybody new being put on it.',
             ),
             contentPadding: EdgeInsets.zero,
-          ),
-        if (existing != null && existing.totalStaff > 0)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: InlineBanner(
-              message: '${existing.totalStaff} '
-                  '${existing.totalStaff == 1 ? 'person has' : 'people have'} '
-                  'held this role. It is never deleted, only retired, so their '
-                  'records keep making sense.',
-              icon: Icons.history_rounded,
-              color: AppTheme.neutral,
-            ),
           ),
       ],
       onSave: () => ref.read(mastersRepositoryProvider).saveEmployeeType(

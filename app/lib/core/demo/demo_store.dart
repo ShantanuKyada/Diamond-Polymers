@@ -489,11 +489,6 @@ class DemoStore {
         'value': '₹',
         'description': 'Currency shown on payroll screens.',
       },
-      {
-        'key': 'low_stock_banner_enabled',
-        'value': 'true',
-        'description': 'Show the low-stock banner on the admin dashboard.',
-      },
     ]);
 
     recycled.add({

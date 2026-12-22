@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
@@ -27,7 +28,7 @@ class AttendanceScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('Attendance'),
           bottom: const TabBar(
-            tabs: [Tab(text: 'Today'), Tab(text: 'This month')],
+            tabs: [FitTab('Today'), FitTab('This month')],
           ),
         ),
         body: PageBody(child: TabBarView(
@@ -84,23 +85,18 @@ class _TodayTab extends StatelessWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'On site now',
-                value: Fmt.count(onSite),
-                icon: Icons.badge_outlined,
-                tone: onSite > 0 ? AppTheme.good : null,
-              ),
+            StatTile(
+              label: 'On site now',
+              value: Fmt.count(onSite),
+              icon: Icons.badge_outlined,
+              tone: onSite > 0 ? AppTheme.good : null,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Marked present',
-                value: Fmt.count(present),
-                icon: Icons.how_to_reg_outlined,
-              ),
+            StatTile(
+              label: 'Marked present',
+              value: Fmt.count(present),
+              icon: Icons.how_to_reg_outlined,
             ),
           ],
         ),
@@ -325,9 +321,9 @@ class SalaryScreen extends ConsumerWidget {
           title: const Text('Salary'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'Pay'),
-              Tab(text: 'Advances'),
-              Tab(text: 'Salaries'),
+              FitTab('Pay'),
+              FitTab('Advances'),
+              FitTab('Salaries'),
             ],
           ),
         ),
@@ -464,57 +460,47 @@ class _PayslipList extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
         ] else ...[
-          Row(
+          StatGrid(
             children: [
-              Expanded(
-                child: StatTile(
-                  label: 'Net payable',
-                  value: Fmt.money(summary?.netTotal ?? 0, symbol: symbol),
-                  icon: Icons.account_balance_wallet_outlined,
-                ),
+              StatTile(
+                label: 'Net payable',
+                value: Fmt.money(summary?.netTotal ?? 0, symbol: symbol),
+                icon: Icons.account_balance_wallet_outlined,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                // Before the month is agreed there is nothing paid to report,
-                // so the second tile says what state the month is in instead.
-                child: finalised
-                    ? StatTile(
-                        label: 'Still to pay',
-                        value: Fmt.money(summary.outstandingTotal,
-                            symbol: symbol),
-                        icon: Icons.schedule_outlined,
-                        tone: (summary.outstandingTotal) > 0
-                            ? AppTheme.low
-                            : AppTheme.good,
-                      )
-                    : StatTile(
-                        label: 'Draft',
-                        value: Fmt.count(rows.length),
-                        icon: Icons.description_outlined,
-                      ),
-              ),
+              // Before the month is agreed there is nothing paid to report,
+              // so the second tile says what state the month is in instead.
+              finalised
+                  ? StatTile(
+                      label: 'Still to pay',
+                      value:
+                          Fmt.money(summary.outstandingTotal, symbol: symbol),
+                      icon: Icons.schedule_outlined,
+                      tone: summary.outstandingTotal > 0
+                          ? AppTheme.low
+                          : AppTheme.good,
+                    )
+                  : StatTile(
+                      label: 'Draft payslips',
+                      value: Fmt.count(rows.length),
+                      icon: Icons.description_outlined,
+                    ),
             ],
           ),
           if (finalised) ...[
             const SizedBox(height: 12),
-            Row(
+            StatGrid(
               children: [
-                Expanded(
-                  child: StatTile(
-                    label: 'Paid',
-                    value: Fmt.money(summary.paidTotal, symbol: symbol),
-                    icon: Icons.check_circle_outline,
-                    tone: AppTheme.good,
-                  ),
+                StatTile(
+                  label: 'Paid',
+                  value: Fmt.money(summary.paidTotal, symbol: symbol),
+                  icon: Icons.check_circle_outline,
+                  tone: AppTheme.good,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: StatTile(
-                    label: 'Workers settled',
-                    value: '${summary.paidCount} of ${summary.payslipCount}',
-                    icon: Icons.groups_outlined,
-                    tone: summary.isSettled ? AppTheme.good : null,
-                  ),
+                StatTile(
+                  label: 'Workers settled',
+                  value: '${summary.paidCount} of ${summary.payslipCount}',
+                  icon: Icons.groups_outlined,
+                  tone: summary.isSettled ? AppTheme.good : null,
                 ),
               ],
             ),
@@ -602,8 +588,7 @@ class _PayActionsState extends ConsumerState<_PayActions> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Finalising takes the advances off the ledger and closes the '
-            'month. Nothing can be changed afterwards.',
+            'This closes the month. It cannot be undone.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -638,10 +623,10 @@ class _PayActionsState extends ConsumerState<_PayActions> {
       builder: (context) => AlertDialog(
         title: Text('Finalise ${Fmt.monthYear(widget.month)}?'),
         content: Text(
-          'This pays ${Fmt.money(widget.period?.netTotal ?? 0, symbol: ref.read(currencySymbolProvider))} '
-          'across ${widget.payslipCount} '
-          '${widget.payslipCount == 1 ? 'payslip' : 'payslips'} and takes the '
-          'advances off the ledger. It cannot be undone.',
+          '${Fmt.money(widget.period?.netTotal ?? 0, symbol: ref.read(currencySymbolProvider))} '
+          'to pay across ${widget.payslipCount} '
+          '${widget.payslipCount == 1 ? 'payslip' : 'payslips'}. The month '
+          'cannot be changed afterwards.',
         ),
         actions: [
           TextButton(
@@ -853,7 +838,7 @@ class _PaymentSheet extends ConsumerStatefulWidget {
 class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
   final _amount = TextEditingController();
   DateTime _paidOn = DateTime.now();
-  String? _attemptRef;
+  final _attempt = AttemptKey();
   bool _busy = false;
   String? _error;
 
@@ -1043,8 +1028,7 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
         title: const Text('Reverse this payment?'),
         content: Text(
           '${Fmt.money(payment.amount, symbol: ref.read(currencySymbolProvider))} '
-          'paid on ${Fmt.date(payment.paidOn)} will be owed again. Both the '
-          'payment and the reversal stay on the record.',
+          'paid on ${Fmt.date(payment.paidOn)} will be owed again.',
         ),
         actions: [
           TextButton(
@@ -1091,14 +1075,13 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
     setState(() {
       _busy = true;
       _error = null;
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
       final result = await ref.read(staffRepositoryProvider).recordPayment(
             payslipId: widget.payslip.id,
             amount: amount,
-            clientRef: _attemptRef!,
+            clientRef: _attempt.forEntry([amount, Fmt.isoDate(_paidOn)]),
             paidOn: _paidOn,
           );
       if (!mounted) return;
@@ -1107,7 +1090,7 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
       final settled = result['settled'] == true;
       // A fresh reference, so paying the remainder after a partial payment is
       // a new payment rather than a retry of the last one.
-      _attemptRef = null;
+      _attempt.clear();
       _amount.clear();
       setState(() => _busy = false);
 
@@ -1434,8 +1417,7 @@ class _SalarySheetState extends ConsumerState<_SalarySheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'The old figure is kept with an end date, so payslips already '
-              'issued keep the rate they were paid at.',
+              'Payslips already issued do not change.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -1528,7 +1510,7 @@ class _AdvanceSheetState extends ConsumerState<_AdvanceSheet> {
   final _amount = TextEditingController();
   final _remarks = TextEditingController();
   String? _profileId;
-  String? _attemptRef;
+  final _attempt = AttemptKey();
   bool _busy = false;
   String? _error;
 
@@ -1560,8 +1542,7 @@ class _AdvanceSheetState extends ConsumerState<_AdvanceSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'This comes off the next payslip, as much of it as that month '
-              'can cover.',
+              'This comes off the next payslip.',
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -1640,14 +1621,15 @@ class _AdvanceSheetState extends ConsumerState<_AdvanceSheet> {
     setState(() {
       _busy = true;
       _error = null;
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
       await ref.read(staffRepositoryProvider).issueAdvance(
             profileId: _profileId!,
             amount: amount,
-            clientRef: _attemptRef!,
+            clientRef: _attempt.forEntry(
+              [_profileId, amount, _remarks.text.trim()],
+            ),
             remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
           );
       if (!mounted) return;
@@ -1709,7 +1691,7 @@ class _DeductionSheet extends ConsumerStatefulWidget {
 class _DeductionSheetState extends ConsumerState<_DeductionSheet> {
   final _label = TextEditingController();
   final _amount = TextEditingController();
-  String? _attemptRef;
+  final _attempt = AttemptKey();
   bool _busy = false;
   String? _error;
 
@@ -1743,8 +1725,7 @@ class _DeductionSheetState extends ConsumerState<_DeductionSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'For ${Fmt.monthYear(widget.month)}. Recalculate the month '
-              'afterwards to see it on the payslip.',
+              'For ${Fmt.monthYear(widget.month)}. Tap Recalculate afterwards.',
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -1841,7 +1822,6 @@ class _DeductionSheetState extends ConsumerState<_DeductionSheet> {
     setState(() {
       _busy = true;
       _error = null;
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
@@ -1850,7 +1830,7 @@ class _DeductionSheetState extends ConsumerState<_DeductionSheet> {
             periodMonth: widget.month,
             label: label,
             amount: amount,
-            clientRef: _attemptRef!,
+            clientRef: _attempt.forEntry([label, amount]),
           );
       if (!mounted) return;
       invalidatePayroll(ref);
@@ -1902,8 +1882,7 @@ class _AbsenceNote extends ConsumerWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              '$absent ${absent == 1 ? 'day' : 'days'} absent this month — '
-              'not deducted. Add a deduction if it should be.',
+              '$absent ${absent == 1 ? 'day' : 'days'} absent, not deducted',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),

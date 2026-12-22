@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
@@ -12,6 +13,8 @@ import '../../dashboard/data/dashboard_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
+import '../../masters/presentation/widgets/entry_form.dart';
+import '../../notifications/data/notification_repository.dart';
 import '../data/dispatch_repository.dart';
 import '../../../core/widgets/responsive.dart';
 import 'challan_action.dart';
@@ -45,15 +48,14 @@ class DispatchScreen extends ConsumerWidget {
                 children: const [
                   SizedBox(height: 120),
                   EmptyView(
-                    message: 'No dispatches recorded yet.\n'
-                        'Deliveries you record will be listed here.',
+                    message: 'No dispatches recorded yet.',
                     icon: Icons.local_shipping_outlined,
                   ),
                 ],
               );
             }
 
-            final todayIso = Fmt.isoDate(DateTime.now());
+            final todayIso = Fmt.isoDate(ref.watch(todayProvider));
             final today =
                 rows.where((d) => Fmt.isoDate(d.date) == todayIso).toList();
             final bundles = today.fold<int>(0, (sum, d) => sum + d.totalBundles);
@@ -63,30 +65,22 @@ class DispatchScreen extends ConsumerWidget {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
-                Row(
+                StatGrid(
                   children: [
-                    Expanded(
-                      child: StatTile(
-                        label: 'Bundles today',
-                        value: Fmt.count(bundles),
-                        icon: Icons.inventory_2_outlined,
-                      ),
+                    StatTile(
+                      label: 'Bundles today',
+                      value: Fmt.count(bundles),
+                      icon: Icons.inventory_2_outlined,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Bags today',
-                        value: Fmt.count(bags),
-                        icon: Icons.shopping_bag_outlined,
-                      ),
+                    StatTile(
+                      label: 'Bags today',
+                      value: Fmt.count(bags),
+                      icon: Icons.shopping_bag_outlined,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Vehicles',
-                        value: Fmt.count(today.length),
-                        icon: Icons.local_shipping_outlined,
-                      ),
+                    StatTile(
+                      label: 'Vehicles',
+                      value: Fmt.count(today.length),
+                      icon: Icons.local_shipping_outlined,
                     ),
                   ],
                 ),
@@ -256,16 +250,27 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
   final _bundles = <String, TextEditingController>{};
   final _bags = <String, TextEditingController>{};
 
-  DateTime _date = DateTime.now();
+  /// The day picked by hand; today until then.
+  DateTime? _pickedDate;
   bool _submitting = false;
   String? _error;
-  String? _attemptRef;
+  final _attempt = AttemptKey();
+
+  bool get _dirty => [
+        _buyer,
+        _vehicle,
+        _reference,
+        _remarks,
+        ..._bundles.values,
+        ..._bags.values,
+      ].any((c) => c.text.trim().isNotEmpty);
 
   @override
   void initState() {
     super.initState();
-    _buyer.addListener(() => setState(() {}));
-    _vehicle.addListener(() => setState(() {}));
+    for (final controller in [_buyer, _vehicle, _reference, _remarks]) {
+      controller.addListener(() => setState(() {}));
+    }
   }
 
   @override
@@ -324,9 +329,10 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
   @override
   Widget build(BuildContext context) {
     final products = ref.watch(productsProvider);
+    final DateTime date = _pickedDate ?? ref.watch(todayProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('New Dispatch')),
+    return LeaveGuard(dirty: _dirty, child: Scaffold(
+      appBar: AppBar(title: const Text('New dispatch')),
       body: PageBody(child: AsyncView<List<PipeProduct>>(
         value: products,
         onRetry: () => ref.invalidate(productsProvider),
@@ -389,9 +395,9 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _pickDate,
+                              onPressed: () => _pickDate(date),
                               icon: const Icon(Icons.event_outlined, size: 18),
-                              label: Text(Fmt.relativeDay(_date)),
+                              label: Text(Fmt.relativeDay(date)),
                             ),
                           ),
                         ],
@@ -403,8 +409,7 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
                           child: Padding(
                             padding: EdgeInsets.all(24),
                             child: Text(
-                              'There is no finished stock available to '
-                              'dispatch.',
+                              'There are no finished goods in stock.',
                             ),
                           ),
                         )
@@ -430,21 +435,7 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
 
                       if (_error != null) ...[
                         const SizedBox(height: 18),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            _error!,
-                            style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onErrorContainer,
-                            ),
-                          ),
-                        ),
+                        FormErrorCard(_error!),
                       ],
                     ],
                   ),
@@ -459,34 +450,29 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
                               ? 'Enter the buyer name'
                               : _vehicleProblem(_vehicle.text),
                   busy: _submitting,
-                  onSubmit: ready ? () => _review(lines) : null,
+                  onSubmit: ready ? () => _review(lines, date) : null,
                 ),
               ],
             ),
           );
         },
       )),
-    );
+    ));
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime.now().subtract(const Duration(days: 30)),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) setState(() => _date = picked);
+  Future<void> _pickDate(DateTime current) async {
+    final picked = await pickEntryDate(context, ref, current);
+    if (picked != null) setState(() => _pickedDate = picked);
   }
 
-  Future<void> _review(List<DispatchLine> lines) async {
+  Future<void> _review(List<DispatchLine> lines, DateTime date) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final confirmed = await showAppSheet<bool>(
       context: context,
       builder: (context) => _DispatchConfirmSheet(
         buyer: _buyer.text.trim(),
-        date: _date,
+        date: date,
         vehicle: normaliseVehicle(_vehicle.text),
         reference: _reference.text.trim(),
         lines: lines,
@@ -494,35 +480,47 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
     );
 
     if (confirmed != true || !mounted) return;
-    await _submit(lines);
+    await _submit(lines, date);
   }
 
-  Future<void> _submit(List<DispatchLine> lines) async {
+  Future<void> _submit(List<DispatchLine> lines, DateTime date) async {
+    final buyer = _buyer.text.trim();
+    final vehicle = normaliseVehicle(_vehicle.text);
+    final reference = _reference.text.trim();
+    final remarks = _remarks.text.trim();
+
     setState(() {
       _submitting = true;
       _error = null;
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
       final result = await ref.read(dispatchRepositoryProvider).create(
-            customerName: _buyer.text.trim(),
+            customerName: buyer,
             lines: lines,
-            clientRef: _attemptRef!,
-            date: _date,
-            reference:
-                _reference.text.trim().isEmpty ? null : _reference.text.trim(),
-            vehicleNumber: normaliseVehicle(_vehicle.text),
-            remarks:
-                _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+            clientRef: _attempt.forEntry([
+              buyer,
+              vehicle,
+              reference,
+              remarks,
+              Fmt.isoDate(date),
+              for (final line in lines)
+                '${line.pipeTypeId}/${line.pipeSizeId}='
+                    '${line.bundleQuantity}+${line.bagQuantity}',
+            ]),
+            date: date,
+            reference: reference.isEmpty ? null : reference,
+            vehicleNumber: vehicle,
+            remarks: remarks.isEmpty ? null : remarks,
           );
 
       if (!mounted) return;
 
       invalidateStock(ref);
-      ref.invalidate(productsProvider);
-      ref.invalidate(dispatchesProvider);
-      ref.invalidate(adminDashboardProvider);
+      ref
+        ..invalidate(dispatchesProvider)
+        ..invalidate(adminDashboardProvider)
+        ..invalidate(notificationsProvider);
 
       final message = result.duplicate
           ? 'That dispatch was already recorded — stock was not deducted twice.'
@@ -534,13 +532,14 @@ class _NewDispatchScreenState extends ConsumerState<NewDispatchScreen> {
           .showSnackBar(SnackBar(content: Text(message)));
     } on AppException catch (error) {
       if (!mounted) return;
+      if (error.kind == AppErrorKind.insufficientStock) invalidateStock(ref);
       setState(() {
         _submitting = false;
         // Nothing was deducted, so say so — an interrupted dispatch is the one
         // thing a storekeeper will worry about.
         _error = error.kind == AppErrorKind.insufficientStock
             ? '${error.message} Nothing was dispatched.'
-            : error.message;
+            : entryErrorMessage(error);
       });
     }
   }
@@ -790,13 +789,6 @@ class _DispatchConfirmSheet extends StatelessWidget {
             const Divider(height: 24),
             _Row(label: 'Bundles dispatched', value: Fmt.count(bundles), bold: true),
             _Row(label: 'Bags dispatched', value: Fmt.count(bags), bold: true),
-            const SizedBox(height: 8),
-            Text(
-              'Stock is checked before anything is deducted. If any product is '
-              'short, the whole dispatch is refused.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
             const SizedBox(height: 22),
             Row(
               children: [
@@ -846,12 +838,15 @@ class _Row extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          Text(
-            value,
-            style: bold
-                ? AppTheme.numeric(context, size: 18)
-                : theme.textTheme.bodyLarge
-                    ?.copyWith(fontWeight: FontWeight.w600),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: bold
+                  ? AppTheme.numeric(context, size: 18)
+                  : theme.textTheme.bodyLarge
+                      ?.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),

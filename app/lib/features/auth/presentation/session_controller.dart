@@ -80,6 +80,18 @@ final currentUserProvider = Provider<AppUser?>((ref) {
   return ref.watch(sessionControllerProvider).value;
 });
 
+/// Whose data the app is holding.
+///
+/// Every repository provider watches this, so signing in as somebody else
+/// throws away what the last person loaded. Factory phones are shared: without
+/// it the second operator of the day saw the first one's machine marked as
+/// theirs, and the first one's bundle total under their own name.
+///
+/// Only the id, so editing a name or phone number does not reload everything.
+final signedInIdProvider = Provider<String?>((ref) {
+  return ref.watch(currentUserProvider)?.profileId;
+});
+
 /// Convenience guard for admin-only UI. Route protection also enforces this,
 /// and RLS enforces it again server-side (§38).
 final isAdminProvider = Provider<bool>((ref) {

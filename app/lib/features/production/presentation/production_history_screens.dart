@@ -5,9 +5,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
-import '../../auth/domain/app_user.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
+import '../../masters/presentation/widgets/master_scaffold.dart';
 import '../data/production_repository.dart';
 import '../domain/production.dart';
 import '../../../core/widgets/responsive.dart';
@@ -38,8 +38,7 @@ class MyEntriesScreen extends ConsumerWidget {
                 children: const [
                   SizedBox(height: 120),
                   EmptyView(
-                    message: 'Nothing recorded in the last 7 days.\n'
-                        'Entries you submit will appear here.',
+                    message: 'Nothing recorded in the last 7 days.',
                     icon: Icons.receipt_long_outlined,
                   ),
                 ],
@@ -75,6 +74,10 @@ class _ProductionRecordsScreenState
   @override
   Widget build(BuildContext context) {
     final entries = ref.watch(productionRecordsProvider(_filter));
+    // Fetched ahead of the filter sheet, so it opens at once.
+    ref.watch(machinesProvider);
+    ref.watch(staffProvider);
+    ref.watch(pipeTypesProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -141,18 +144,23 @@ class _ProductionRecordsScreenState
   }
 
   Future<void> _openFilters() async {
-    final machines = ref.read(machinesProvider).value ?? const <Machine>[];
-    final staff = ref.read(staffProvider).value ?? const <StaffMember>[];
-    final types = ref.read(pipeTypesProvider).value ?? const <PipeType>[];
+    final lists = await loadForForm(
+      context,
+      () async => (
+        await ref.read(machinesProvider.future),
+        await ref.read(staffProvider.future),
+        await ref.read(pipeTypesProvider.future),
+      ),
+    );
+    if (lists == null || !mounted) return;
+    final (machines, staff, types) = lists;
 
     final result = await showAppSheet<ProductionFilter>(
       context: context,
       builder: (context) => _FilterSheet(
         initial: _filter,
         machines: machines,
-        operators: staff
-            .where((s) => s.role == UserRole.operator.wire)
-            .toList(),
+        operators: staff.where((s) => s.runsMachines).toList(),
         types: types,
       ),
     );
@@ -268,31 +276,23 @@ class _WeekSummary extends StatelessWidget {
                 ),
           ),
         ),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Bundles',
-                value: Fmt.count(bundles),
-                icon: Icons.inventory_2_outlined,
-              ),
+            StatTile(
+              label: 'Bundles',
+              value: Fmt.count(bundles),
+              icon: Icons.inventory_2_outlined,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: StatTile(
-                label: 'Bags',
-                value: Fmt.count(bags),
-                icon: Icons.shopping_bag_outlined,
-              ),
+            StatTile(
+              label: 'Bags',
+              value: Fmt.count(bags),
+              icon: Icons.shopping_bag_outlined,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: StatTile(
-                label: 'Wastage used',
-                value: Fmt.quantity(used),
-                unit: 'kg',
-                icon: Icons.recycling_outlined,
-              ),
+            StatTile(
+              label: 'Wastage used',
+              value: Fmt.quantity(used),
+              unit: 'kg',
+              icon: Icons.recycling_outlined,
             ),
           ],
         ),

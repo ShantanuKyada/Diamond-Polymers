@@ -1110,7 +1110,11 @@ across two days in every report, with neither half reading as a shift.
 .workingDate()` applies that, and the form follows the shift until somebody
 picks a date by hand, after which the date is theirs.
 
-Only the small hours move: at 20:00 the shift started today.
+Work is often written down after the shift is over, so the morning still belongs
+to the night that has just ended: a run recorded at 06:10 is last night's. The
+nearer night wins, which puts the change at noon for an 18:00–06:00 shift. At
+20:00 the shift started today. Material follows the same rule as production, so
+a batch and the run made from it carry the same date.
 
 ### A48. A corrected entry could be swallowed by its own retry
 
@@ -1141,9 +1145,51 @@ and deliberate.
 
 What was missing was the connection. The app recorded attendance in one screen
 and calculated pay in another, so the person deciding a deduction had to go and
-look the figure up. Each payslip now shows *"3 days absent this month — not
-deducted. Add a deduction if it should be."* Labelled that way so nobody reads
-it as something already taken off.
+look the figure up. Each payslip now shows *"3 days absent, not deducted"*.
+Labelled that way so nobody reads it as something already taken off.
+
+### A51. A phone on the floor is never restarted, and is shared
+
+The app was correct for one person, on one day, doing one thing. A full
+walk-through found what happens otherwise.
+
+**The day moves.** `todayProvider` changes at midnight and whenever the app
+comes back to the front; everything on screen is fetched again when it does, and
+also after two minutes out of sight. Before, a phone left open went on showing,
+and dating entries to, the day it was started. A date in a form is worked out
+until somebody picks one, and a picked date lasts for one entry.
+
+**The person changes.** Every repository belongs to the signed-in person
+(`signedInIdProvider`), so the second operator of the day no longer sees the
+first one's machine and bundle total. The root widget keeps those subscriptions
+alive (`followSignedInPerson`): with nothing subscribed on the login screen the
+change was noticed only while the next screen was being drawn.
+
+**Production follows the material at once.** A batch recorded in one tab is in
+the production form in the next (`refreshAfterEntry`), and the form asks for the
+material first instead of refusing at the end with DP012.
+
+**Unlikely quantities are questioned.** The confirm sheet compares the weight of
+the output with what is left of the batch and warns above a tenth over. It is a
+warning, not a refusal: bundle weights are nominal.
+
+**Finished goods can be corrected.** Inventory has *Adjust* there too, using
+`adjust_finished_goods_stock()`, which existed with nothing calling it. Adding
+or removing is a choice and not a minus sign, and a reason is required.
+
+**The first tap waits.** A form that offers a list waits for the list
+(`loadForForm`). Reading one that had not arrived gave an empty one, and "Add
+product" answered that there were no pipe types.
+
+**A48 applies everywhere.** Material, dispatch, wastage, salary payments,
+advances, deductions and stock adjustments all tie the retry reference to the
+contents of the entry (`AttemptKey`).
+
+**Less to read.** Explanations of how the system works were removed from the
+screens; they belong here. What is left says what to do.
+
+Not done: a saved entry still cannot be cancelled, and bag stock cannot be
+adjusted. Both need a new database function.
 
 ### Naming
 

@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
+import '../../auth/presentation/session_controller.dart';
 import '../../dashboard/domain/dashboard_models.dart';
 import '../../masters/data/masters_repository.dart';
 import '../domain/inventory.dart';
@@ -114,6 +115,7 @@ class InventoryRepository {
 }
 
 final inventoryRepositoryProvider = Provider<InventoryRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return InventoryRepository(ref.watch(supabaseClientProvider));
 });
 

@@ -3,7 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/session_controller.dart';
 import '../domain/dashboard_models.dart';
 
 /// Reads the two dashboard documents (§27, §28).
@@ -40,12 +42,14 @@ class DashboardRepository {
 }
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return DashboardRepository(ref.watch(supabaseClientProvider));
 });
 
 /// The business date the dashboards are showing. Kept as a provider so a date
 /// picker can be added later without touching the screens.
-final dashboardDateProvider = Provider<DateTime>((ref) => DateTime.now());
+final dashboardDateProvider =
+    Provider<DateTime>((ref) => ref.watch(todayProvider));
 
 final adminDashboardProvider = FutureProvider<AdminDashboard>((ref) async {
   final repository = ref.watch(dashboardRepositoryProvider);

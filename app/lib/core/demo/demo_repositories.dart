@@ -34,6 +34,22 @@ Future<T> _latency<T>(T Function() body) async {
   return body();
 }
 
+/// [_latency], for a write that carries a client reference.
+///
+/// A refused write leaves no trace in the database, its reference included, so
+/// sending the same entry again after fixing the cause records it. Remembering
+/// the reference here had the demo answer "already recorded" instead.
+Future<T> _once<T>(DemoStore store, String ref, T Function() body) async {
+  await Future<void>.delayed(DemoStore.latency);
+  final isNew = !store.usedClientRefs.contains(ref);
+  try {
+    return body();
+  } catch (_) {
+    if (isNew) store.usedClientRefs.remove(ref);
+    rethrow;
+  }
+}
+
 
 /// The shift rule the database enforces (A29), applied the same way here.
 bool _isAllowedShift(String name) =>
@@ -379,7 +395,7 @@ class DemoInventoryRepository implements InventoryRepository {
     required String clientRef,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return {'duplicate': true};
       }
@@ -405,7 +421,7 @@ class DemoInventoryRepository implements InventoryRepository {
     required String clientRef,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return {'duplicate': true};
       }
@@ -445,7 +461,7 @@ class DemoInventoryRepository implements InventoryRepository {
     required String clientRef,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       if (!_store.usedClientRefs.add(clientRef)) {
         return {'duplicate': true};
       }
@@ -504,7 +520,7 @@ class DemoMixtureRepository implements MixtureRepository {
     DateTime? entryDate,
     String? remarks,
   }) async {
-    return _latency(() {
+    return _once(_store, clientRef, () {
       // A34: an operator records their own machine; an administrator may record
       // any. The same split consume_raw_materials() makes, and the same codes:
       // DP006 for the wrong machine, which is what assert_can_record() raises.
@@ -570,6 +586,8 @@ class DemoMixtureRepository implements MixtureRepository {
             _store.nameOf(_store.staff, 'id', _store.signedInProfileId ?? ''),
         'charged_kg': total,
         'runs': 0,
+        'produced_kg': 0.0,
+        'wastage_kg': 0.0,
         'created_at': DateTime.now().toIso8601String(),
       });
 

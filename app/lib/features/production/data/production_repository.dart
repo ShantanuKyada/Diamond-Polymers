@@ -97,6 +97,7 @@ class ProductionRepository {
 }
 
 final productionRepositoryProvider = Provider<ProductionRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return ProductionRepository(ref.watch(supabaseClientProvider));
 });
 

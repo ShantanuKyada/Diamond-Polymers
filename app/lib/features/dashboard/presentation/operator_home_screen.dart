@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/routing/routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
@@ -15,9 +16,10 @@ import '../domain/dashboard_models.dart';
 import '../../../core/widgets/responsive.dart';
 
 /// The operator's home. Deliberately much simpler than the admin dashboard:
-/// production entry is one tap away, and attendance is visible without asking
-/// for it (§28, A33). Material entry is an administrator's job now (A30), so it
-/// is not offered here at all.
+/// the two entries that make up a run are one tap away, material first because a
+/// run is recorded against the material that fed it (A45), and attendance is
+/// visible without asking for it (§28, A33). Somebody who does not run a
+/// machine is offered neither (A40).
 class OperatorHomeScreen extends ConsumerWidget {
   const OperatorHomeScreen({super.key});
 
@@ -37,27 +39,30 @@ class OperatorHomeScreen extends ConsumerWidget {
             Text(
               factoryName,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
       ),
-      body: PageBody(child: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(myAttendanceProvider);
-          return ref.refresh(operatorDashboardProvider.future);
-        },
-        child: AsyncView<OperatorDashboard>(
-          value: snapshot,
-          onRetry: () => ref.invalidate(operatorDashboardProvider),
-          builder: (context, data) => _Content(
-            data: data,
-            operatorName: user?.name ?? '',
-            employeeCode: user?.employeeCode ?? '',
+      body: PageBody(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            ref.invalidate(myAttendanceProvider);
+            return ref.refresh(operatorDashboardProvider.future);
+          },
+          child: AsyncView<OperatorDashboard>(
+            value: snapshot,
+            onRetry: () => ref.invalidate(operatorDashboardProvider),
+            builder: (context, data) => _Content(
+              data: data,
+              operatorName: user?.name ?? '',
+              employeeCode: user?.employeeCode ?? '',
+              runsMachines: user?.runsMachines ?? false,
+            ),
           ),
         ),
-      )),
+      ),
     );
   }
 }
@@ -67,11 +72,13 @@ class _Content extends StatelessWidget {
     required this.data,
     required this.operatorName,
     required this.employeeCode,
+    required this.runsMachines,
   });
 
   final OperatorDashboard data;
   final String operatorName;
   final String employeeCode;
+  final bool runsMachines;
 
   @override
   Widget build(BuildContext context) {
@@ -111,49 +118,37 @@ class _Content extends StatelessWidget {
                         children: [
                           Text(
                             operatorName,
-                            style: theme.textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           Text(
                             employeeCode,
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: scheme.onSurfaceVariant),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),
                     ),
                     Text(
                       Fmt.relativeDay(data.date),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),
-                const Divider(height: 28),
-                if (assignment == null)
-                  // Being honest about a missing assignment is better than an
-                  // empty box: without one the entry RPCs will refuse (DP006).
-                  Row(
-                    children: [
-                      const Icon(Icons.info_outline_rounded,
-                          size: 20, color: AppTheme.low),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'No machine assigned. Ask your administrator to '
-                          'assign one before recording production.',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                    ],
-                  )
-                else
+                // Only when somebody has one. Nobody needs a usual machine to
+                // record work (A47), so its absence is not worth a warning.
+                if (runsMachines && assignment != null) ...[
+                  const Divider(height: 28),
                   Row(
                     children: [
                       Expanded(
                         child: _Fact(
                           icon: Icons.precision_manufacturing_outlined,
-                          label: 'Machine',
+                          label: 'Usual machine',
                           value: assignment.machineName,
                         ),
                       ),
@@ -166,19 +161,29 @@ class _Content extends StatelessWidget {
                       ),
                     ],
                   ),
+                ],
               ],
             ),
           ),
         ),
 
         // ---- Primary action (§28: one tap) ----------------------------------
-        const SectionHeader(title: 'Record'),
-        _ActionCard(
-          icon: Icons.add_box_outlined,
-          label: 'Production Entry',
-          caption: 'Bundles and bags produced this shift',
-          onTap: () => context.pushNamed(AppRoute.productionEntry.name),
-        ),
+        if (runsMachines) ...[
+          const SectionHeader(title: 'Record'),
+          _ActionCard(
+            icon: Icons.science_outlined,
+            label: 'Material entry',
+            caption: 'What went into the machine',
+            onTap: () => context.goNamed(AppRoute.operatorMaterialEntry.name),
+          ),
+          const SizedBox(height: 10),
+          _ActionCard(
+            icon: Icons.add_box_outlined,
+            label: 'Production entry',
+            caption: 'Bundles and bags made',
+            onTap: () => context.goNamed(AppRoute.productionEntry.name),
+          ),
+        ],
 
         // ---- Attendance (A33) ---------------------------------------------
         const SectionHeader(title: 'Attendance'),
@@ -191,79 +196,75 @@ class _Content extends StatelessWidget {
         // Profile either way.
         const _PayPrompt(),
 
-        // ---- Today ----------------------------------------------------------
-        const SectionHeader(title: 'Today'),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
+        if (runsMachines) ...[
+          // ---- Today ----------------------------------------------------------
+          const SectionHeader(title: 'Today'),
+          StatGrid(
+            children: [
+              StatTile(
                 label: 'Bundles produced',
                 value: Fmt.count(data.bundlesToday),
                 icon: Icons.inventory_2_outlined,
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
+              StatTile(
                 label: 'Entries',
                 value: Fmt.count(data.entryCount),
                 icon: Icons.checklist_rounded,
               ),
-            ),
-          ],
-        ),
-
-        if (data.consumptionToday.isNotEmpty) ...[
-          const SectionHeader(title: 'Material used today'),
-          Card(
-            child: Column(
-              children: [
-                for (final (index, line) in data.consumptionToday.indexed) ...[
-                  if (index > 0) const Divider(height: 1),
-                  DataRow2(
-                    label: line.name,
-                    value: Fmt.qtyWithUnit(line.consumed, line.unit),
-                  ),
-                ],
-              ],
-            ),
+            ],
           ),
-        ],
 
-        // ---- Recent ----------------------------------------------------------
-        const SectionHeader(title: 'Recent entries'),
-        if (data.recentProduction.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-              child: Center(
-                child: Text('Nothing recorded yet today.'),
+          if (data.consumptionToday.isNotEmpty) ...[
+            const SectionHeader(title: 'Material used today'),
+            Card(
+              child: Column(
+                children: [
+                  for (final (index, line)
+                      in data.consumptionToday.indexed) ...[
+                    if (index > 0) const Divider(height: 1),
+                    DataRow2(
+                      label: line.name,
+                      value: Fmt.qtyWithUnit(line.consumed, line.unit),
+                    ),
+                  ],
+                ],
               ),
             ),
-          )
-        else
-          Card(
-            child: Column(
-              children: [
-                for (final (index, entry)
-                    in data.recentProduction.indexed) ...[
-                  if (index > 0) const Divider(height: 1),
-                  ListTile(
-                    title: Text(
-                      '${entry.pipeTypeName} · ${entry.pipeSizeName}',
+          ],
+
+          // ---- Recent ----------------------------------------------------------
+          const SectionHeader(title: 'Recent entries'),
+          if (data.recentProduction.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+                child: Center(child: Text('Nothing recorded yet today.')),
+              ),
+            )
+          else
+            Card(
+              child: Column(
+                children: [
+                  for (final (index, entry)
+                      in data.recentProduction.indexed) ...[
+                    if (index > 0) const Divider(height: 1),
+                    ListTile(
+                      title: Text(
+                        '${entry.pipeTypeName} · ${entry.pipeSizeName}',
+                      ),
+                      subtitle: Text(
+                        '${entry.shiftName} · ${Fmt.dateTime(entry.createdAt)}',
+                      ),
+                      trailing: Text(
+                        Fmt.count(entry.bundles),
+                        style: AppTheme.numeric(context, size: 16),
+                      ),
                     ),
-                    subtitle: Text(
-                      '${entry.shiftName} · ${Fmt.dateTime(entry.createdAt)}',
-                    ),
-                    trailing: Text(
-                      Fmt.count(entry.bundles),
-                      style: AppTheme.numeric(context, size: 16),
-                    ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
+        ],
       ],
     );
   }
@@ -290,15 +291,17 @@ class _Fact extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
               Text(
                 value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -353,16 +356,19 @@ class _ActionCard extends StatelessWidget {
                       Text(
                         caption!,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onPrimaryContainer
-                              .withValues(alpha: 0.8),
+                          color: scheme.onPrimaryContainer.withValues(
+                            alpha: 0.8,
+                          ),
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right_rounded,
-                  color: scheme.onPrimaryContainer),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: scheme.onPrimaryContainer,
+              ),
             ],
           ),
         ),
@@ -408,13 +414,14 @@ class _AttendanceSection extends ConsumerWidget {
         ),
       ),
       data: (rows) {
-        final todayIso = Fmt.isoDate(DateTime.now());
+        final todayIso = Fmt.isoDate(ref.watch(todayProvider));
         AttendanceDay? today;
         for (final row in rows) {
           if (Fmt.isoDate(row.workDate) == todayIso) today = row;
         }
-        final earlier =
-            rows.where((r) => Fmt.isoDate(r.workDate) != todayIso).toList();
+        final earlier = rows
+            .where((r) => Fmt.isoDate(r.workDate) != todayIso)
+            .toList();
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -431,15 +438,11 @@ class _AttendanceSection extends ConsumerWidget {
                         children: [
                           Text(
                             'This week',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
+                            style: Theme.of(context).textTheme.titleSmall
                                 ?.copyWith(fontWeight: FontWeight.w700),
                           ),
-                          const Spacer(),
-                          // Flexible, so a longer count shortens rather than
-                          // running off the edge of a 412dp phone.
-                          Flexible(
+                          const SizedBox(width: 12),
+                          Expanded(
                             child: Text(
                               '${earlier.where((d) => d.status == 'PRESENT').length} '
                               'of ${earlier.length} present',
@@ -479,14 +482,31 @@ class _TodayAttendance extends StatelessWidget {
 
     final (headline, tone, icon) = switch (today) {
       null => ('Not checked in yet', AppTheme.neutral, Icons.login_rounded),
-      final d when d.isOnSite => ('On shift now', AppTheme.good, Icons.badge_outlined),
-      final d when d.punchOutAt != null =>
-        ('Shift complete', AppTheme.good, Icons.task_alt_rounded),
-      final d when d.status == 'ABSENT' =>
-        ('Marked absent', AppTheme.critical, Icons.event_busy_outlined),
-      final d when d.status == 'PAID_LEAVE' =>
-        ('On leave today', AppTheme.neutral, Icons.beach_access_outlined),
-      _ => ('Attendance marked', AppTheme.neutral, Icons.event_available_outlined),
+      final d when d.isOnSite => (
+        'On shift now',
+        AppTheme.good,
+        Icons.badge_outlined,
+      ),
+      final d when d.punchOutAt != null => (
+        'Shift complete',
+        AppTheme.good,
+        Icons.task_alt_rounded,
+      ),
+      final d when d.status == 'ABSENT' => (
+        'Marked absent',
+        AppTheme.critical,
+        Icons.event_busy_outlined,
+      ),
+      final d when d.status == 'PAID_LEAVE' => (
+        'On leave today',
+        AppTheme.neutral,
+        Icons.beach_access_outlined,
+      ),
+      _ => (
+        'Attendance marked',
+        AppTheme.neutral,
+        Icons.event_available_outlined,
+      ),
     };
 
     String time(DateTime? value) =>
@@ -512,15 +532,17 @@ class _TodayAttendance extends StatelessWidget {
                     children: [
                       Text(
                         headline,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       Text(
                         today?.shiftName == null
                             ? 'Today'
                             : 'Today · ${today!.shiftName} shift',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
@@ -576,8 +598,9 @@ class _TimeFact extends StatelessWidget {
       children: [
         Text(
           label,
-          style: theme.textTheme.labelSmall
-              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 2),
         Text(value, style: AppTheme.numeric(context, size: 17)),
@@ -607,8 +630,10 @@ class _AttendanceRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(Fmt.relativeDay(day.workDate),
-                    style: theme.textTheme.bodyMedium),
+                Text(
+                  Fmt.relativeDay(day.workDate),
+                  style: theme.textTheme.bodyMedium,
+                ),
                 Text(
                   [
                     if (day.shiftName != null) day.shiftName!,
@@ -622,8 +647,10 @@ class _AttendanceRow extends StatelessWidget {
             ),
           ),
           if (day.workedHours > 0) ...[
-            Text('${Fmt.quantity(day.workedHours)} h',
-                style: AppTheme.numeric(context, size: 14)),
+            Text(
+              '${Fmt.quantity(day.workedHours)} h',
+              style: AppTheme.numeric(context, size: 14),
+            ),
             const SizedBox(width: 10),
           ],
           StatusChip(status: day.status),

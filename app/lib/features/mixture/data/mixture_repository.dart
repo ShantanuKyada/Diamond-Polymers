@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/session_controller.dart';
 
 /// Recording a mixture batch (§15, §16, Phase 3).
 ///
@@ -111,6 +112,7 @@ class MixtureResult {
 }
 
 final mixtureRepositoryProvider = Provider<MixtureRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return MixtureRepository(ref.watch(supabaseClientProvider));
 });
 
@@ -128,6 +130,7 @@ class MixtureBatch {
     required this.chargedKg,
     required this.runs,
     required this.createdAt,
+    this.usedKg = 0,
     this.shiftName,
     this.operatorName,
   });
@@ -137,22 +140,31 @@ class MixtureBatch {
   final String machineId;
   final double chargedKg;
   final int runs;
+
+  /// What earlier runs have already accounted for: pipe made and scrap thrown.
+  final double usedKg;
   final DateTime createdAt;
   final String? shiftName;
   final String? operatorName;
 
   bool get hasProduction => runs > 0;
 
+  /// What is left of the batch to make pipe from.
+  double get leftKg => usedKg > chargedKg ? 0 : chargedKg - usedKg;
+
+  static double _kg(Object? value) => switch (value) {
+        final num n => n.toDouble(),
+        final String s => double.tryParse(s) ?? 0,
+        _ => 0,
+      };
+
   factory MixtureBatch.from(Map<String, dynamic> row) => MixtureBatch(
         id: row['mixture_entry_id'] as String,
         entryDate: DateTime.tryParse(row['entry_date'] as String? ?? '') ??
             DateTime.now(),
         machineId: row['machine_id'] as String,
-        chargedKg: switch (row['charged_kg']) {
-          final num n => n.toDouble(),
-          final String s => double.tryParse(s) ?? 0,
-          _ => 0,
-        },
+        chargedKg: _kg(row['charged_kg']),
+        usedKg: _kg(row['produced_kg']) + _kg(row['wastage_kg']),
         runs: switch (row['runs']) {
           final num n => n.toInt(),
           final String s => int.tryParse(s) ?? 0,

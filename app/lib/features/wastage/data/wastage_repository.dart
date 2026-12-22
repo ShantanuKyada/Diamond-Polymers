@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/session_controller.dart';
 
 /// Wastage (§24, §25).
 ///
@@ -14,7 +15,7 @@ import '../../../core/utils/formatters.dart';
 /// to make the operator's choice between the two unambiguous.
 enum WastageSource {
   rawMaterialLoss('RAW_MATERIAL_LOSS', 'Material loss',
-      'Spilled or contaminated before it reached a machine. Comes off raw stock.'),
+      'Spilled or spoiled before it reached a machine. Comes off raw stock.'),
   productionScrap('PRODUCTION_SCRAP', 'Production scrap',
       'Offcuts and purge from a run. Already counted out of raw stock.');
 
@@ -132,6 +133,7 @@ class WastageRepository {
 }
 
 final wastageRepositoryProvider = Provider<WastageRepository>((ref) {
+  ref.watch(signedInIdProvider);
   return WastageRepository(ref.watch(supabaseClientProvider));
 });
 

@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/session/refresh_all.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/state_views.dart';
-import '../../dashboard/data/dashboard_repository.dart';
 import '../../dashboard/domain/dashboard_models.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
+import '../../masters/presentation/widgets/entry_form.dart';
 import '../data/mixture_repository.dart';
 import '../../../core/widgets/responsive.dart';
 
@@ -60,15 +62,22 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
   final _quantities = <String, TextEditingController>{};
   final _remarks = TextEditingController();
 
-  DateTime _entryDate = DateTime.now();
+  /// The day picked by hand, or null while the date follows the shift.
+  ///
+  /// Worked out each time rather than stored when the screen opened: this
+  /// screen is a tab that stays alive for days, and a stored date went on
+  /// dating batches to the day the app was started.
+  DateTime? _pickedDate;
+
   String? _shiftId;
+
+  /// Until somebody chooses a shift, it follows the clock or their assignment.
+  bool _shiftChosen = false;
+
   bool _submitting = false;
   String? _error;
 
-  /// Minted once per submission attempt and deliberately NOT regenerated on a
-  /// failed retry: reusing it is what makes the retry safe. Cleared only after
-  /// the batch is recorded, so the next one is genuinely new (§47).
-  String? _attemptRef;
+  final _attempt = AttemptKey();
 
   @override
   void dispose() {
@@ -112,8 +121,31 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
       controller.clear();
     }
     _remarks.clear();
-    _attemptRef = null;
+    _attempt.clear();
     _error = null;
+    // The next batch is today's unless somebody says otherwise. The shift they
+    // chose stays: it is still the shift they are working.
+    _pickedDate = null;
+  }
+
+  bool get _dirty => _lines.isNotEmpty || _remarks.text.trim().isNotEmpty;
+
+  /// The day the batch counts against. A night shift belongs to the day it
+  /// started, so at 2 AM this is yesterday, the same as production (A47).
+  DateTime _entryDate(List<Shift> shifts) {
+    if (_pickedDate != null) return _pickedDate!;
+    final shift = shifts.where((s) => s.id == _shiftId).firstOrNull;
+    return shift?.workingDate(ref.read(clockProvider)()) ??
+        ref.read(todayProvider);
+  }
+
+  Future<void> _refresh() async {
+    ref
+      ..invalidate(operatorMachinesProvider)
+      ..invalidate(machinesProvider)
+      ..invalidate(shiftsProvider)
+      ..invalidate(assignmentsProvider);
+    invalidateStock(ref);
   }
 
   String? _machineId;
@@ -122,7 +154,18 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return _isOperator ? _buildOperator(context) : _buildAdmin(context);
+    ref.listen(todayProvider, (_, _) {
+      // A date left over from yesterday, with nothing entered against it.
+      if (!_dirty && _pickedDate != null) setState(() => _pickedDate = null);
+    });
+    ref.watch(todayProvider);
+
+    // An operator's form is a tab and keeps its contents, so only the
+    // administrator's page can be lost by going back.
+    return LeaveGuard(
+      dirty: !_isOperator && _dirty,
+      child: _isOperator ? _buildOperator(context) : _buildAdmin(context),
+    );
   }
 
   /// The operator picks the machine they are standing at (A40).
@@ -138,53 +181,63 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Material entry')),
-      body: PageBody(child: AsyncView<List<OperatorMachine>>(
-        value: mine,
-        onRetry: () => ref.invalidate(operatorMachinesProvider),
-        builder: (context, machines) {
-          if (machines.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.all(24),
-              child: EmptyView(
-                message: 'No machines are running, so material cannot be '
-                    'recorded. Ask an administrator.',
-                icon: Icons.precision_manufacturing_outlined,
-              ),
-            );
-          }
-
-          // Their usual machine where they have one, otherwise the first on the
-          // list — a choice they can change, not a decision made for them.
-          _machineId ??= (machines.where((m) => m.isMine).firstOrNull ??
-                  machines.first)
-              .machineId;
-
-          return AsyncView<List<RawMaterial>>(
-            value: materials,
-            onRetry: () => ref.invalidate(rawMaterialsProvider),
-            builder: (context, allMaterials) {
-              final usable =
-                  allMaterials.where((m) => m.active).toList(growable: false);
-              if (usable.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: EmptyView(
-                    message: 'No raw materials are configured.',
-                    icon: Icons.science_outlined,
-                  ),
-                );
-              }
-              return _form(
-                context,
-                machines.map((m) => m.asMachine).toList(growable: false),
-                usable,
-                usualMachineId:
-                    machines.where((m) => m.isMine).firstOrNull?.machineId,
+      body: PageBody(
+        child: AsyncView<List<OperatorMachine>>(
+          value: mine,
+          onRetry: () => ref.invalidate(operatorMachinesProvider),
+          builder: (context, machines) {
+            if (machines.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: EmptyView(
+                  message:
+                      'No machines are running, so material cannot be '
+                      'recorded. Ask an administrator.',
+                  icon: Icons.precision_manufacturing_outlined,
+                ),
               );
-            },
-          );
-        },
-      )),
+            }
+
+            final all = machines
+                .map((m) => m.asMachine)
+                .toList(growable: false);
+            final usual = machines.where((m) => m.isMine).firstOrNull;
+
+            // Their usual machine where they have one, otherwise the first on the
+            // list — a choice they can change, not a decision made for them.
+            _machineId ??= MachinePickerCard.defaultFor(
+              all,
+              usualMachineId: usual?.machineId,
+            );
+
+            return AsyncView<List<RawMaterial>>(
+              value: materials,
+              onRetry: () => ref.invalidate(rawMaterialsProvider),
+              builder: (context, allMaterials) {
+                final usable = allMaterials
+                    .where((m) => m.active)
+                    .toList(growable: false);
+                if (usable.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: EmptyView(
+                      message: 'No raw materials are configured.',
+                      icon: Icons.science_outlined,
+                    ),
+                  );
+                }
+                return _form(
+                  context,
+                  all,
+                  usable,
+                  usualMachineId: usual?.machineId,
+                  usualShiftId: usual?.myShiftId,
+                );
+              },
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -194,70 +247,50 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Material entry')),
-      body: PageBody(child: AsyncView<List<Machine>>(
-        value: machines,
-        onRetry: () => ref.invalidate(machinesProvider),
-        builder: (context, allMachines) {
-          final usableMachines =
-              allMachines.where((m) => m.active).toList(growable: false);
+      body: PageBody(
+        child: AsyncView<List<Machine>>(
+          value: machines,
+          onRetry: () => ref.invalidate(machinesProvider),
+          builder: (context, allMachines) {
+            final usableMachines = allMachines
+                .where((m) => m.active)
+                .toList(growable: false);
 
-          if (usableMachines.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.all(24),
-              child: EmptyView(
-                message: 'No machines are configured yet.',
-                icon: Icons.precision_manufacturing_outlined,
-              ),
+            if (usableMachines.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: EmptyView(
+                  message: 'No machines are configured yet.',
+                  icon: Icons.precision_manufacturing_outlined,
+                ),
+              );
+            }
+
+            return AsyncView<List<RawMaterial>>(
+              value: materials,
+              onRetry: () => ref.invalidate(rawMaterialsProvider),
+              builder: (context, allMaterials) {
+                final usable = allMaterials
+                    .where((m) => m.active)
+                    .toList(growable: false);
+
+                if (usable.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: EmptyView(
+                      message: 'No raw materials are configured.',
+                      icon: Icons.science_outlined,
+                    ),
+                  );
+                }
+
+                return _form(context, usableMachines, usable);
+              },
             );
-          }
-
-          return AsyncView<List<RawMaterial>>(
-            value: materials,
-            onRetry: () => ref.invalidate(rawMaterialsProvider),
-            builder: (context, allMaterials) {
-              final usable =
-                  allMaterials.where((m) => m.active).toList(growable: false);
-
-              if (usable.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: EmptyView(
-                    message: 'No raw materials are configured.',
-                    icon: Icons.science_outlined,
-                  ),
-                );
-              }
-
-              return _form(context, usableMachines, usable);
-            },
-          );
-        },
-      )),
+          },
+        ),
+      ),
     );
-  }
-
-  /// The shift the clock is in, so the usual case needs no tap.
-  static String? _currentShiftId(List<Shift> shifts) {
-    final now = TimeOfDay.now();
-    final minutes = now.hour * 60 + now.minute;
-
-    int? parse(String value) {
-      if (value.length < 5) return null;
-      final h = int.tryParse(value.substring(0, 2));
-      final m = int.tryParse(value.substring(3, 5));
-      return h == null || m == null ? null : h * 60 + m;
-    }
-
-    for (final shift in shifts.where((s) => s.active)) {
-      final start = parse(shift.startTime);
-      final end = parse(shift.endTime);
-      if (start == null || end == null) continue;
-      final inside = start < end
-          ? minutes >= start && minutes < end
-          : minutes >= start || minutes < end;
-      if (inside) return shift.id;
-    }
-    return shifts.where((s) => s.active).firstOrNull?.id;
   }
 
   /// The chosen machine, in the shape the confirmation and submit steps use.
@@ -281,8 +314,9 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
   /// Who the database will credit the batch to: the operator on this machine
   /// and shift, then anyone on this machine (A30).
   String? _creditedTo(List<MachineAssignment> assignments) {
-    final onMachine =
-        assignments.where((a) => a.machineId == _machineId).toList();
+    final onMachine = assignments
+        .where((a) => a.machineId == _machineId)
+        .toList();
     if (onMachine.isEmpty) return null;
     final onShift = onMachine.where((a) => a.shiftId == _shiftId);
     return (onShift.isNotEmpty ? onShift.first : onMachine.first).operatorName;
@@ -292,10 +326,9 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
     BuildContext context,
     List<Machine> machines,
     List<RawMaterial> materials, {
-    OperatorAssignment? fixedAssignment,
     String? usualMachineId,
+    String? usualShiftId,
   }) {
-    final scheme = Theme.of(context).colorScheme;
     final shifts = ref.watch(shiftsProvider).value ?? const <Shift>[];
     final assignments =
         ref.watch(assignmentsProvider).value ?? const <MachineAssignment>[];
@@ -303,121 +336,93 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
     // An operator's shift comes from the assignment on their usual machine
     // where there is one; otherwise, as for an admin, from the clock. Either
     // way it stays editable — somebody covering a different shift says so.
-    _shiftId ??= fixedAssignment?.shiftId ??
-        (usualMachineId == null
-            ? null
-            : ref
-                .watch(operatorMachinesProvider)
-                .value
-                ?.where((m) => m.machineId == usualMachineId)
-                .firstOrNull
-                ?.myShiftId) ??
-        _currentShiftId(shifts);
-    final target = fixedAssignment ?? _target(machines, shifts);
+    if (!_shiftChosen) {
+      _shiftId =
+          shifts
+              .where((s) => s.active && s.id == usualShiftId)
+              .firstOrNull
+              ?.id ??
+          Shift.current(shifts, ref.read(clockProvider)())?.id;
+    }
+    final target = _target(machines, shifts);
+    final date = _entryDate(shifts);
 
     return Column(
       children: [
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-            children: [
-              if (fixedAssignment != null)
-                _AssignedMachineCard(
-                  assignment: fixedAssignment,
-                  entryDate: _entryDate,
-                  onPickDate: _pickDate,
-                )
-              else
-                _MachineCard(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                MachinePickerCard(
                   machines: machines,
                   selectedId: _machineId,
-                  // An operator is always credited with their own batch, so
-                  // naming them back would be noise; an admin needs to know
-                  // who the database will credit.
-                  creditedTo: _isOperator || _machineId == null
-                      ? null
-                      : _creditedTo(assignments),
                   usualMachineId: usualMachineId,
-                  entryDate: _entryDate,
+                  date: date,
                   onSelect: (id) => setState(() => _machineId = id),
-                  onPickDate: _pickDate,
+                  onPickDate: () => _pickDate(date),
+                  // An operator is always credited with their own batch, so
+                  // naming them back would be noise; an admin needs to know who
+                  // the database will credit.
+                  note: _isOperator
+                      ? null
+                      : switch (_creditedTo(assignments)) {
+                          final String name => 'Credited to $name.',
+                          null => 'Will be recorded against your account.',
+                        },
                 ),
-              const SizedBox(height: 16),
-              if (shifts.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: _shiftId,
-                  isExpanded: true,
+                const SizedBox(height: 16),
+                if (shifts.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    initialValue: _shiftId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Shift *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final shift in shifts.where((s) => s.active))
+                        DropdownMenuItem(
+                          value: shift.id,
+                          child: Text('${shift.name} · ${shift.range}'),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      _shiftId = value;
+                      _shiftChosen = true;
+                    }),
+                  ),
+                const SizedBox(height: 20),
+                Text(
+                  'Materials used',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                for (final material in materials)
+                  _MaterialInput(
+                    material: material,
+                    controller: _controllerFor(material.id),
+                    entered: _quantityOf(material.id),
+                  ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _remarks,
+                  maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Shift *',
+                    labelText: 'Remarks (optional)',
                     border: OutlineInputBorder(),
                   ),
-                  items: [
-                    for (final shift in shifts.where((s) => s.active))
-                      DropdownMenuItem(
-                        value: shift.id,
-                        child: Text('${shift.name} · ${shift.range}'),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _shiftId = value),
                 ),
-              const SizedBox(height: 20),
-              Text(
-                'Materials used',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleSmall
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Leave a material blank if none was used. If any one of them is '
-                'short, the whole batch is refused and nothing is deducted.',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
-              for (final material in materials)
-                _MaterialInput(
-                  material: material,
-                  controller: _controllerFor(material.id),
-                  entered: _quantityOf(material.id),
-                ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _remarks,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Remarks',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.error_outline_rounded,
-                          size: 18, color: scheme.onErrorContainer),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _error!,
-                          style: TextStyle(color: scheme.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  FormErrorCard(_error!),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         _SubmitBar(
@@ -426,21 +431,15 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
           busy: _submitting,
           onSubmit: _lines.isEmpty || _shiftId == null || target == null
               ? null
-              : () => _review(context, target, materials),
+              : () => _review(context, target, materials, date),
         ),
       ],
     );
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _entryDate,
-      // Backdating a shift is normal; recording tomorrow's work is not.
-      firstDate: DateTime.now().subtract(const Duration(days: 30)),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) setState(() => _entryDate = picked);
+  Future<void> _pickDate(DateTime current) async {
+    final picked = await pickEntryDate(context, ref, current);
+    if (picked != null) setState(() => _pickedDate = picked);
   }
 
   /// §44: a confirmation summary before anything is written.
@@ -448,6 +447,7 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
     BuildContext context,
     OperatorAssignment assignment,
     List<RawMaterial> materials,
+    DateTime date,
   ) async {
     final byId = {for (final m in materials) m.id: m};
 
@@ -455,7 +455,7 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
       context: context,
       builder: (context) => _ConfirmSheet(
         assignment: assignment,
-        entryDate: _entryDate,
+        entryDate: date,
         lines: _lines,
         materials: byId,
         total: _total,
@@ -463,32 +463,38 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
     );
 
     if (confirmed != true || !mounted) return;
-    await _submit(assignment);
+    await _submit(assignment, date);
   }
 
-  Future<void> _submit(OperatorAssignment assignment) async {
+  Future<void> _submit(OperatorAssignment assignment, DateTime date) async {
+    final remarks = _remarks.text.trim();
     setState(() {
       _submitting = true;
       _error = null;
-      // Reused if this attempt fails and is retried; only a fresh batch gets a
-      // fresh reference.
-      _attemptRef ??= const Uuid().v4();
     });
 
     try {
-      final result = await ref.read(mixtureRepositoryProvider).consume(
+      final result = await ref
+          .read(mixtureRepositoryProvider)
+          .consume(
             machineId: assignment.machineId,
             shiftId: _shiftId!,
             lines: _lines,
-            clientRef: _attemptRef!,
-            entryDate: _entryDate,
-            remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+            clientRef: _attempt.forEntry([
+              assignment.machineId,
+              _shiftId,
+              Fmt.isoDate(date),
+              for (final line in _lines)
+                '${line.rawMaterialId}=${line.quantity}',
+              remarks,
+            ]),
+            entryDate: date,
+            remarks: remarks.isEmpty ? null : remarks,
           );
 
       if (!mounted) return;
 
-      invalidateStock(ref);
-      ref.invalidate(adminDashboardProvider);
+      refreshAfterEntry(ref);
 
       final message = result.duplicate
           ? 'That batch was already recorded — nothing was deducted twice.'
@@ -500,11 +506,15 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
       });
 
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
     } on AppException catch (error) {
       if (!mounted) return;
+      // The figures beside each input were out of date, or this would have been
+      // caught before it was sent.
+      if (error.kind == AppErrorKind.insufficientStock) invalidateStock(ref);
       setState(() {
         _submitting = false;
         _error = _explain(error);
@@ -515,7 +525,9 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
   /// Insufficient stock carries the numbers in `data`; using them turns
   /// "not enough Raizin" into something an operator can act on.
   String _explain(AppException error) {
-    if (error.kind != AppErrorKind.insufficientStock) return error.message;
+    if (error.kind != AppErrorKind.insufficientStock) {
+      return entryErrorMessage(error);
+    }
 
     final available = error.data['available'];
     final requested = error.data['requested'];
@@ -528,101 +540,10 @@ class _MixtureEntryScreenState extends ConsumerState<MixtureEntryScreen> {
   }
 
   static double _asDouble(Object? value) => switch (value) {
-        final num n => n.toDouble(),
-        final String s => double.tryParse(s) ?? 0,
-        _ => 0,
-      };
-}
-
-/// Which machine the batch went into, who it will be credited to, and when.
-class _MachineCard extends StatelessWidget {
-  const _MachineCard({
-    required this.machines,
-    required this.selectedId,
-    required this.creditedTo,
-    required this.entryDate,
-    required this.onSelect,
-    required this.onPickDate,
-    this.usualMachineId,
-  });
-
-  final List<Machine> machines;
-  final String? selectedId;
-  final String? creditedTo;
-
-  /// The machine this operator is assigned to, marked so the one they run most
-  /// days is easy to find in a list of all of them (A40). Null for an admin,
-  /// who is not assigned to anything.
-  final String? usualMachineId;
-  final DateTime entryDate;
-  final ValueChanged<String> onSelect;
-  final VoidCallback onPickDate;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.precision_manufacturing_outlined,
-                  color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Machine',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: onPickDate,
-                icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                label: Text(Fmt.relativeDay(entryDate)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final machine in machines)
-                ChoiceChip(
-                  label: Text(machine.id == usualMachineId
-                      ? '${machine.name} · yours'
-                      : machine.name),
-                  selected: machine.id == selectedId,
-                  onSelected: (_) => onSelect(machine.id),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            selectedId == null
-                ? 'Choose the machine this batch was loaded into.'
-                : usualMachineId != null && selectedId != usualMachineId
-                    ? 'Not your usual machine — that is fine, the batch is '
-                        'recorded against the one you picked.'
-                    : creditedTo == null
-                        ? 'The batch will be recorded against your account.'
-                        : 'Credited to $creditedTo.',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-  }
+    final num n => n.toDouble(),
+    final String s => double.tryParse(s) ?? 0,
+    _ => 0,
+  };
 }
 
 class _MaterialInput extends StatelessWidget {
@@ -654,16 +575,18 @@ class _MaterialInput extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(material.name,
-                    style: Theme.of(context).textTheme.bodyLarge),
+                Text(
+                  material.name,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
                 const SizedBox(height: 2),
                 Text(
                   'In stock ${Fmt.qtyWithUnit(material.quantity, material.unit)}'
                   '${material.isRecycled ? ' · regrind' : ''}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: short ? AppTheme.critical : scheme.onSurfaceVariant,
-                        fontWeight: short ? FontWeight.w700 : null,
-                      ),
+                    color: short ? AppTheme.critical : scheme.onSurfaceVariant,
+                    fontWeight: short ? FontWeight.w700 : null,
+                  ),
                 ),
               ],
             ),
@@ -673,14 +596,19 @@ class _MaterialInput extends StatelessWidget {
             width: 120,
             child: TextFormField(
               controller: controller,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: kilogramInput,
               textAlign: TextAlign.right,
               decoration: InputDecoration(
+                hintText: '0',
                 suffixText: material.unit,
                 isDense: true,
                 border: const OutlineInputBorder(),
-                errorText: short ? 'Only ${Fmt.quantity(material.quantity)}' : null,
+                errorText: short
+                    ? 'Only ${Fmt.quantity(material.quantity)}'
+                    : null,
                 errorStyle: const TextStyle(fontSize: 10),
               ),
             ),
@@ -724,10 +652,9 @@ class _SubmitBar extends StatelessWidget {
                   children: [
                     Text(
                       'Batch total',
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelSmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                     Text.rich(
                       TextSpan(
@@ -735,7 +662,8 @@ class _SubmitBar extends StatelessWidget {
                         style: AppTheme.numeric(context, size: 24),
                         children: [
                           TextSpan(
-                            text: '  kg · $lineCount '
+                            text:
+                                '  kg · $lineCount '
                                 '${lineCount == 1 ? 'material' : 'materials'}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
@@ -748,9 +676,7 @@ class _SubmitBar extends StatelessWidget {
               const SizedBox(width: 12),
               FilledButton(
                 onPressed: busy ? null : onSubmit,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(120, 52),
-                ),
+                style: FilledButton.styleFrom(minimumSize: const Size(120, 52)),
                 child: busy
                     ? const SizedBox(
                         height: 20,
@@ -805,14 +731,17 @@ class _ConfirmSheet extends StatelessWidget {
           ),
           Text(
             'Confirm this batch',
-            style: Theme.of(context)
-                .textTheme
-                .titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 4),
           Text(
-            '${assignment.machineName} · ${Fmt.date(entryDate)}',
+            [
+              assignment.machineName,
+              if (assignment.shiftName != null) assignment.shiftName!,
+              Fmt.date(entryDate),
+            ].join(' · '),
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 20),
@@ -822,7 +751,9 @@ class _ConfirmSheet extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(materials[line.rawMaterialId]?.name ?? 'Material'),
+                    child: Text(
+                      materials[line.rawMaterialId]?.name ?? 'Material',
+                    ),
                   ),
                   Text(
                     Fmt.qtyWithUnit(
@@ -840,10 +771,9 @@ class _ConfirmSheet extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Total',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               Text(
@@ -862,66 +792,6 @@ class _ConfirmSheet extends StatelessWidget {
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Go back and change it'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The operator's own machine, shown rather than chosen (A34).
-///
-/// Deliberately not a disabled dropdown: a control that looks interactive and
-/// is not invites tapping. This states the fact and moves on.
-class _AssignedMachineCard extends StatelessWidget {
-  const _AssignedMachineCard({
-    required this.assignment,
-    required this.entryDate,
-    required this.onPickDate,
-  });
-
-  final OperatorAssignment assignment;
-  final DateTime entryDate;
-  final VoidCallback onPickDate;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.precision_manufacturing_outlined, color: scheme.primary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  assignment.machineName,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  assignment.shiftName == null
-                      ? assignment.machineCode
-                      : '${assignment.machineCode} · ${assignment.shiftName}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          TextButton.icon(
-            onPressed: onPickDate,
-            icon: const Icon(Icons.calendar_today_rounded, size: 16),
-            label: Text(Fmt.relativeDay(entryDate)),
           ),
         ],
       ),

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
+import '../../../core/session/refresh_all.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/attempt_key.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/responsive.dart';
@@ -31,9 +32,9 @@ class InventoryScreen extends ConsumerWidget {
           title: const Text('Inventory'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'Raw material'),
-              Tab(text: 'Finished goods'),
-              Tab(text: 'Regrind'),
+              FitTab('Raw material'),
+              FitTab('Finished goods'),
+              FitTab('Regrind'),
             ],
           ),
           actions: [
@@ -100,18 +101,19 @@ class _RawMaterialTab extends ConsumerWidget {
               for (final material in virgin)
                 _MaterialTile(
                   material: material,
-                  onStockIn: () => _movement(context, ref, material, stockIn: true),
-                  onAdjust: () => _movement(context, ref, material, stockIn: false),
+                  onStockIn: () => _stockIn(context, ref, material),
+                  onAdjust: () => _adjust(context, ref, material),
                 ),
               if (regrind.isNotEmpty) ...[
-                const SectionHeader(title: 'Regrind'),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: SectionHeader(title: 'Regrind'),
+                ),
                 for (final material in regrind)
                   _MaterialTile(
                     material: material,
-                    onStockIn: () =>
-                        _movement(context, ref, material, stockIn: true),
-                    onAdjust: () =>
-                        _movement(context, ref, material, stockIn: false),
+                    onStockIn: () => _stockIn(context, ref, material),
+                    onAdjust: () => _adjust(context, ref, material),
                   ),
               ],
             ],
@@ -121,90 +123,177 @@ class _RawMaterialTab extends ConsumerWidget {
     );
   }
 
-  Future<void> _movement(
+  Future<void> _stockIn(
     BuildContext context,
     WidgetRef ref,
-    RawMaterial material, {
-    required bool stockIn,
-  }) async {
+    RawMaterial material,
+  ) async {
     final quantity = TextEditingController();
     final remarks = TextEditingController();
-    // One reference per submission attempt, reused on retry: that is what makes
-    // a double tap or a timeout-then-retry post the stock once (§47).
-    final clientRef = const Uuid().v4();
+    final attempt = AttemptKey();
 
     final saved = await showEditSheet(
       context: context,
-      title: stockIn ? 'Stock in — ${material.name}' : 'Adjust ${material.name}',
-      saveLabel: stockIn ? 'Add to stock' : 'Post adjustment',
+      title: 'Stock in — ${material.name}',
+      saveLabel: 'Add to stock',
       fields: (rebuild) => [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Text(
-            'In stock now: '
-            '${Fmt.qtyWithUnit(material.quantity, material.unit)}',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        ),
+        _InStockNow(Fmt.qtyWithUnit(material.quantity, material.unit)),
         SheetField(
           controller: quantity,
-          label: stockIn
-              ? 'Quantity received (${material.unit})'
-              : 'Adjustment (${material.unit})',
+          label: 'Quantity received (${material.unit})',
           required: true,
-          keyboardType: const TextInputType.numberWithOptions(
-            decimal: true,
-            signed: true,
-          ),
-          helper: stockIn
-              ? 'Goods received. Corrections go through Adjust instead, so the '
-                  'ledger keeps them apart.'
-              : 'Signed. Use a minus sign to reduce stock. The balance still '
-                  'cannot go below zero — the movement is refused, not clamped.',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
           validator: (value) {
             final parsed = double.tryParse((value ?? '').trim());
             if (parsed == null) return 'Enter a number';
-            if (stockIn && parsed <= 0) return 'Must be greater than zero';
-            if (!stockIn && parsed == 0) return 'An adjustment cannot be zero';
+            if (parsed <= 0) return 'Must be greater than zero';
             return null;
           },
         ),
         SheetField(
           controller: remarks,
           label: 'Remarks',
+          hint: 'Supplier, invoice number',
           maxLines: 2,
-          helper: stockIn
-              ? 'Supplier, invoice number — whatever makes this traceable later.'
-              : 'Why the correction was needed. This is kept on the ledger row.',
         ),
       ],
       onSave: () async {
         final amount = double.parse(quantity.text.trim());
-        final repository = ref.read(inventoryRepositoryProvider);
-        if (stockIn) {
-          await repository.stockIn(
-            rawMaterialId: material.id,
-            quantity: amount,
-            clientRef: clientRef,
-            remarks: remarks.text.trim().isEmpty ? null : remarks.text.trim(),
-          );
-        } else {
-          await repository.adjust(
-            rawMaterialId: material.id,
-            delta: amount,
-            clientRef: clientRef,
-            remarks: remarks.text.trim().isEmpty ? null : remarks.text.trim(),
-          );
-        }
+        final note = _orNull(remarks.text);
+        await ref.read(inventoryRepositoryProvider).stockIn(
+              rawMaterialId: material.id,
+              quantity: amount,
+              clientRef: attempt.forEntry([amount, note]),
+              remarks: note,
+            );
       },
     );
 
     if (saved) {
-      invalidateStock(ref);
-      if (context.mounted) {
-        showMessage(context, stockIn ? 'Stock added' : 'Adjustment posted');
-      }
+      refreshAfterEntry(ref);
+      if (context.mounted) showMessage(context, 'Stock added');
     }
+  }
+
+  Future<void> _adjust(
+    BuildContext context,
+    WidgetRef ref,
+    RawMaterial material,
+  ) {
+    return _showAdjustSheet(
+      context: context,
+      ref: ref,
+      name: material.name,
+      unit: material.unit,
+      inStock: material.quantity,
+      onSave: (delta, reason, clientRef) =>
+          ref.read(inventoryRepositoryProvider).adjust(
+                rawMaterialId: material.id,
+                delta: delta,
+                clientRef: clientRef,
+                remarks: reason,
+              ),
+    );
+  }
+}
+
+String? _orNull(String text) => text.trim().isEmpty ? null : text.trim();
+
+/// Corrects a stock figure that does not match what is on the floor.
+///
+/// One sheet for raw material and for finished goods. Which way the correction
+/// goes is a choice rather than a minus sign: a sign is easy to leave out, and
+/// leaving it out doubles the mistake instead of fixing it.
+Future<void> _showAdjustSheet({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String name,
+  required String unit,
+  required double inStock,
+  required Future<void> Function(double delta, String reason, String clientRef)
+      onSave,
+  bool wholeNumbers = false,
+}) async {
+  final quantity = TextEditingController();
+  final reason = TextEditingController();
+  final attempt = AttemptKey();
+  var remove = true;
+
+  final saved = await showEditSheet(
+    context: context,
+    title: 'Adjust $name',
+    fields: (rebuild) => [
+      _InStockNow(Fmt.qtyWithUnit(inStock, unit)),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('Remove')),
+            ButtonSegment(value: false, label: Text('Add')),
+          ],
+          selected: {remove},
+          showSelectedIcon: false,
+          onSelectionChanged: (picked) {
+            remove = picked.first;
+            rebuild();
+          },
+        ),
+      ),
+      SheetField(
+        controller: quantity,
+        label: 'Quantity ($unit)',
+        required: true,
+        keyboardType: TextInputType.numberWithOptions(decimal: !wholeNumbers),
+        validator: (value) {
+          final text = (value ?? '').trim();
+          final parsed =
+              wholeNumbers ? int.tryParse(text) : double.tryParse(text);
+          if (parsed == null) {
+            return wholeNumbers ? 'Enter a whole number' : 'Enter a number';
+          }
+          if (parsed <= 0) return 'Must be greater than zero';
+          if (remove && parsed > inStock) {
+            return 'Only ${Fmt.qtyWithUnit(inStock, unit)} in stock';
+          }
+          return null;
+        },
+      ),
+      SheetField(
+        controller: reason,
+        label: 'Reason',
+        hint: 'Counted again, typed wrongly',
+        required: true,
+        maxLines: 2,
+      ),
+    ],
+    onSave: () async {
+      final amount = double.parse(quantity.text.trim());
+      final delta = remove ? -amount : amount;
+      final why = reason.text.trim();
+      await onSave(delta, why, attempt.forEntry([delta, why]));
+    },
+  );
+
+  if (saved) {
+    refreshAfterEntry(ref);
+    if (context.mounted) showMessage(context, 'Stock adjusted');
+  }
+}
+
+class _InStockNow extends StatelessWidget {
+  const _InStockNow(this.quantity);
+
+  final String quantity;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Text(
+        'In stock now: $quantity',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+    );
   }
 }
 
@@ -318,6 +407,22 @@ class _FinishedGoodsTab extends ConsumerWidget {
                 row: row,
                 bundleWeightKg: weights[row.productKey],
                 packedInBags: bagged.contains(row.productKey),
+                onAdjust: () => _showAdjustSheet(
+                  context: context,
+                  ref: ref,
+                  name: row.label,
+                  unit: 'bundles',
+                  inStock: row.bundles.toDouble(),
+                  wholeNumbers: true,
+                  onSave: (delta, reason, clientRef) =>
+                      ref.read(inventoryRepositoryProvider).adjustFinishedGoods(
+                            pipeTypeId: row.pipeTypeId,
+                            pipeSizeId: row.pipeSizeId,
+                            delta: delta.round(),
+                            clientRef: clientRef,
+                            remarks: reason,
+                          ),
+                ),
               );
             },
           );
@@ -331,15 +436,30 @@ class _FinishedGoodsTile extends StatelessWidget {
   const _FinishedGoodsTile({
     required this.row,
     required this.bundleWeightKg,
+    required this.onAdjust,
     this.packedInBags = false,
   });
 
   final FinishedGoodsStock row;
   final double? bundleWeightKg;
+  final VoidCallback onAdjust;
 
   /// Bags are a separate balance (A25), shown only where the product is packed
   /// in bags or bag stock exists.
   final bool packedInBags;
+
+  Widget _amount(BuildContext context, int count, String unit) => Text.rich(
+        TextSpan(
+          text: Fmt.count(count),
+          style: AppTheme.numeric(context, size: 22),
+          children: [
+            TextSpan(
+              text: ' $unit',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -356,45 +476,40 @@ class _FinishedGoodsTile extends StatelessWidget {
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(
-              Fmt.count(row.bundles),
-              style: AppTheme.numeric(context, size: 22),
-            ),
-            const SizedBox(width: 4),
-            Text('bundles', style: Theme.of(context).textTheme.bodySmall),
-            if (packedInBags || row.bags > 0) ...[
-              const SizedBox(width: 12),
-              Text(
-                Fmt.count(row.bags),
-                style: AppTheme.numeric(context, size: 22),
-              ),
-              const SizedBox(width: 4),
-              Text('bags', style: Theme.of(context).textTheme.bodySmall),
-            ],
-            const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                bundleWeightKg == null
-                    // Actionable, not decorative: this pair cannot be produced.
-                    ? 'No bundle weight set'
-                    : '≈ ${Fmt.quantity(row.bundles * bundleWeightKg!)} kg',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: bundleWeightKg == null
-                          ? AppTheme.low
-                          : scheme.onSurfaceVariant,
-                    ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 14,
+                    children: [
+                      _amount(context, row.bundles, 'bundles'),
+                      if (packedInBags || row.bags > 0)
+                        _amount(context, row.bags, 'bags'),
+                    ],
+                  ),
+                  Text(
+                    [
+                      bundleWeightKg == null
+                          // Actionable, not decorative: this pair cannot be
+                          // produced.
+                          ? 'No bundle weight set'
+                          : '≈ ${Fmt.quantity(row.bundles * bundleWeightKg!)} kg',
+                      if (row.minimumStock > 0)
+                        'reorder at ${Fmt.count(row.minimumStock)}',
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: bundleWeightKg == null
+                              ? AppTheme.low
+                              : scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
               ),
             ),
-            if (row.minimumStock > 0)
-              Text(
-                'min ${Fmt.count(row.minimumStock)}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-              ),
+            TextButton(onPressed: onAdjust, child: const Text('Adjust')),
           ],
         ),
       ),
@@ -425,8 +540,8 @@ class _RegrindTab extends ConsumerWidget {
               children: const [
                 SizedBox(height: 100),
                 EmptyView(
-                  message: 'No regrind pools configured. Mark a raw material '
-                      'as RECYCLED to create one.',
+                  message: 'No regrind yet. Add a raw material with the '
+                      'category Recycled.',
                   icon: Icons.recycling_outlined,
                 ),
               ],
@@ -435,9 +550,8 @@ class _RegrindTab extends ConsumerWidget {
 
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: const EdgeInsets.only(top: 6, bottom: 24),
             children: [
-              const _RegrindNote(),
               for (final pool in rows)
                 Card(
                   margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
@@ -457,18 +571,18 @@ class _RegrindTab extends ConsumerWidget {
                         Row(
                           children: [
                             _Figure(
-                              label: 'On hand',
+                              label: 'In stock',
                               value: Fmt.quantity(pool.quantity),
                               unit: pool.unit,
                               tone: AppTheme.good,
                             ),
                             _Figure(
-                              label: 'Recovered',
+                              label: 'From shredding',
                               value: Fmt.quantity(pool.totalRecovered),
                               unit: pool.unit,
                             ),
                             _Figure(
-                              label: 'Fed back in',
+                              label: 'Used',
                               value: Fmt.quantity(pool.totalConsumed),
                               unit: pool.unit,
                             ),
@@ -481,28 +595,6 @@ class _RegrindTab extends ConsumerWidget {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _RegrindNote extends StatelessWidget {
-  const _RegrindNote();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        'Regrind is ordinary raw material: shredded pipe returns here in '
-        'kilograms and is mixed back in like anything else. "Recovered" is what '
-        'the shredder has produced; "fed back in" is what mixtures have since '
-        'consumed.',
-        style: Theme.of(context)
-            .textTheme
-            .bodySmall
-            ?.copyWith(color: scheme.onSurfaceVariant),
       ),
     );
   }

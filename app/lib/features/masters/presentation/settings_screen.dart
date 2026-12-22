@@ -36,7 +36,7 @@ class SettingsScreen extends ConsumerWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            const _GroupHeader('Catalogues'),
+            const _GroupHeader('Lists'),
             _Entry(
               icon: Icons.category_outlined,
               title: 'Products',
@@ -46,7 +46,7 @@ class SettingsScreen extends ConsumerWidget {
             _Entry(
               icon: Icons.line_style_outlined,
               title: 'Pipe types',
-              subtitle: 'Grades, and the regrind pool each returns to',
+              subtitle: 'Grades and their regrind pool',
               onTap: () => context.pushNamed(AppRoute.adminPipeTypes.name),
             ),
             _Entry(
@@ -58,7 +58,7 @@ class SettingsScreen extends ConsumerWidget {
             _Entry(
               icon: Icons.science_outlined,
               title: 'Raw materials',
-              subtitle: 'Inputs, thresholds and regrind pools',
+              subtitle: 'Materials and reorder levels',
               onTap: () => context.pushNamed(AppRoute.adminRawMaterials.name),
             ),
             _Entry(
@@ -68,7 +68,7 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => context.pushNamed(AppRoute.adminShifts.name),
             ),
 
-            const _GroupHeader('Rules the system calculates by'),
+            const _GroupHeader('Settings'),
             AsyncView<List<AppSetting>>(
               value: settings,
               onRetry: () => ref.invalidate(settingsProvider),
@@ -82,7 +82,8 @@ class SettingsScreen extends ConsumerWidget {
                 return Column(
                   children: [
                     for (final setting in rows)
-                      _SettingTile(
+                      if (!SettingSpec.hidden.contains(setting.key))
+                        _SettingTile(
                         setting: setting,
                         onEdit: () => _edit(context, ref, setting),
                       ),
@@ -111,9 +112,9 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       title: titleFor(setting.key),
       fields: (rebuild) => [
-        // The database's own description first. It is the authoritative one,
-        // written beside the code that reads the value.
-        if (setting.description != null)
+        // The database's own description, for a setting this version has no
+        // words of its own for.
+        if (setting.description != null && !SettingSpec.isKnown(setting.key))
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: Text(
@@ -271,7 +272,7 @@ class _SettingTile extends StatelessWidget {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       title: Text(SettingsScreen.titleFor(setting.key)),
-      subtitle: setting.description == null
+      subtitle: setting.description == null || SettingSpec.isKnown(setting.key)
           ? null
           : Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -300,7 +301,6 @@ class _SettingTile extends StatelessWidget {
         ),
       ),
       onTap: onEdit,
-      isThreeLine: setting.description != null,
     );
   }
 }

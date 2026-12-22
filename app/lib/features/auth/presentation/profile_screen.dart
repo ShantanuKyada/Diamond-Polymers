@@ -70,9 +70,9 @@ class ProfileScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          user.role == UserRole.admin
+                          user.isAdmin
                               ? 'Administrator'
-                              : 'Machine Operator',
+                              : user.employeeTypeName,
                           style: theme.textTheme.bodyMedium
                               ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
@@ -99,7 +99,7 @@ class ProfileScreen extends ConsumerWidget {
           Card(
             child: Column(
               children: [
-                DataRow2(label: 'Employee code', value: user.employeeCode),
+                DataRow2(label: 'Worker ID', value: user.employeeCode),
                 const Divider(height: 1),
                 DataRow2(
                   label: 'Phone',
@@ -135,10 +135,7 @@ class ProfileScreen extends ConsumerWidget {
               child: ListTile(
                 leading: const Icon(Icons.payments_outlined),
                 title: const Text('My pay'),
-                subtitle: const Text(
-                  'Your payslips, what you have taken, and what is still to '
-                  'come',
-                ),
+                subtitle: const Text('Payslips and advances'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.goNamed(AppRoute.myPay.name),
               ),
@@ -193,7 +190,7 @@ class ProfileScreen extends ConsumerWidget {
 
 /// Name and phone, and nothing else (A31).
 ///
-/// Employee code, role and login are shown on the profile but are not editable
+/// Worker ID, role and login are shown on the profile but are not editable
 /// here — `update_my_profile()` cannot change them either.
 class EditProfileSheet extends ConsumerStatefulWidget {
   const EditProfileSheet({super.key, required this.user});
@@ -325,8 +322,8 @@ class _EditProfileSheetState extends ConsumerState<EditProfileSheet> {
               ),
               const SizedBox(height: 14),
               Text(
-                'Your employee code, role and sign-in are managed by an '
-                'administrator.',
+                'Only an administrator can change your worker ID, role or '
+                'sign-in.',
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),

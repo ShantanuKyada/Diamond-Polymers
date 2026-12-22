@@ -22,7 +22,6 @@ class MachinesScreen extends ConsumerWidget {
 
     return MasterScaffold<Machine>(
       title: 'Machines',
-      subtitle: 'Production lines',
       items: machines,
       addLabel: 'Machine',
       emptyMessage: 'No machines yet. Add the first production line.',
@@ -87,7 +86,6 @@ class MachinesScreen extends ConsumerWidget {
           label: 'Status',
           value: status,
           required: true,
-          helper: 'Maintenance keeps the machine visible but flags it as down.',
           items: [
             for (final s in MachineStatus.values)
               DropdownMenuItem(value: s, child: Text(s.label)),
@@ -105,8 +103,7 @@ class MachinesScreen extends ConsumerWidget {
           },
           title: const Text('In use'),
           subtitle: const Text(
-            'Turning this off hides the machine from entry forms. Its '
-            'production history is kept.',
+            'Off hides it from entry forms.',
           ),
           contentPadding: EdgeInsets.zero,
         ),
@@ -152,7 +149,7 @@ class MachinesScreen extends ConsumerWidget {
     if (products.isEmpty) {
       showMessage(
         context,
-        'No products are configured yet. Add them under Settings → Products.',
+        'Add products first, under More → Configuration → Products.',
         error: true,
       );
       return;
@@ -161,14 +158,11 @@ class MachinesScreen extends ConsumerWidget {
     final saved = await showEditSheet(
       context: context,
       title: '${machine.name} — products',
-      saveLabel: 'Save capability',
       fields: (rebuild) => [
         Text(
           selected.isEmpty
-              ? 'Nothing selected. A machine with no products configured is '
-                  'unconstrained — it may run anything.'
-              : '${selected.length} of ${products.length} products selected. '
-                  'Production of anything else will be refused on this line.',
+              ? 'Nothing ticked: this machine can run any product.'
+              : 'This machine can run only the ${selected.length} ticked.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -197,7 +191,7 @@ class MachinesScreen extends ConsumerWidget {
 
     if (saved) {
       ref.invalidate(machineProductIdsProvider(machine.id));
-      if (context.mounted) showMessage(context, 'Capability updated');
+      if (context.mounted) showMessage(context, 'Saved');
     }
   }
 }

@@ -2,7 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthState;
 
+import '../utils/clock.dart';
 import '../../features/auth/data/auth_repository.dart';
+import '../../features/auth/presentation/session_controller.dart';
 import '../../features/dashboard/data/dashboard_repository.dart';
 import '../../features/dispatch/data/dispatch_repository.dart';
 import '../../features/inventory/data/inventory_repository.dart';
@@ -39,18 +41,23 @@ ProviderScope demoScope({
   String? signedInProfileId,
   DemoStore? store,
   bool withSampleData = false,
+  DateTime Function()? clock,
 }) {
   final demoStore = store ?? DemoStore(withSampleData: withSampleData);
   if (signedInProfileId != null) {
     demoStore.signedInProfileId = signedInProfileId;
   }
-  return _scope(demoStore, child);
+  return _scope(demoStore, child, clock: clock);
 }
 
-ProviderScope _scope(DemoStore store, Widget child) {
-
+ProviderScope _scope(
+  DemoStore store,
+  Widget child, {
+  DateTime Function()? clock,
+}) {
   return ProviderScope(
     overrides: [
+      if (clock != null) clockProvider.overrideWithValue(clock),
       authStateChangesProvider.overrideWith(
         (ref) => const Stream<AuthState>.empty(),
       ),
@@ -58,31 +65,58 @@ ProviderScope _scope(DemoStore store, Widget child) {
         (ref) => DemoAuthRepository(store),
       ),
       dashboardRepositoryProvider.overrideWith(
-        (ref) => DemoDashboardRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoDashboardRepository(store);
+        },
       ),
       inventoryRepositoryProvider.overrideWith(
-        (ref) => DemoInventoryRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoInventoryRepository(store);
+        },
       ),
       mastersRepositoryProvider.overrideWith(
-        (ref) => DemoMastersRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoMastersRepository(store);
+        },
       ),
       mixtureRepositoryProvider.overrideWith(
-        (ref) => DemoMixtureRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoMixtureRepository(store);
+        },
       ),
       notificationRepositoryProvider.overrideWith(
-        (ref) => DemoNotificationRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoNotificationRepository(store);
+        },
       ),
       productionRepositoryProvider.overrideWith(
-        (ref) => DemoProductionRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoProductionRepository(store);
+        },
       ),
       dispatchRepositoryProvider.overrideWith(
-        (ref) => DemoDispatchRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoDispatchRepository(store);
+        },
       ),
       wastageRepositoryProvider.overrideWith(
-        (ref) => DemoWastageRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoWastageRepository(store);
+        },
       ),
       staffRepositoryProvider.overrideWith(
-        (ref) => DemoStaffRepository(store),
+        (ref) {
+          ref.watch(signedInIdProvider);
+          return DemoStaffRepository(store);
+        },
       ),
     ],
     child: child,

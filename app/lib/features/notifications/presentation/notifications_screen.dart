@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/routing/routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../auth/presentation/session_controller.dart';
+import '../../dashboard/data/dashboard_repository.dart';
 import '../data/notification_repository.dart';
 import '../domain/app_notification.dart';
 import '../../../core/widgets/responsive.dart';
@@ -15,6 +19,7 @@ class NotificationsScreen extends ConsumerWidget {
     try {
       await ref.read(notificationRepositoryProvider).markAllRead();
       ref.invalidate(notificationsProvider);
+      ref.invalidate(adminDashboardProvider);
     } on AppException catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -23,8 +28,46 @@ class NotificationsScreen extends ConsumerWidget {
     }
   }
 
+  /// The screen a notification is about. "Low stock" is only useful if it
+  /// leads to the stock. Null for an operator, who has none of these screens.
+  static AppRoute? _about(AppNotification item, {required bool admin}) {
+    if (!admin) return null;
+    return switch (item.category) {
+      NotificationCategory.stockLow => AppRoute.adminInventory,
+      NotificationCategory.dispatch => AppRoute.adminDispatch,
+      NotificationCategory.production => AppRoute.adminProduction,
+      NotificationCategory.wastage => AppRoute.adminWastage,
+      NotificationCategory.system => null,
+    };
+  }
+
+  Future<void> _open(
+    BuildContext context,
+    WidgetRef ref,
+    AppNotification item,
+    AppRoute? about,
+  ) async {
+    if (about != null) context.goNamed(about.name);
+    if (item.isRead) return;
+
+    // Taken first: opening the screen above disposes this one, and with it the
+    // ref. A failure here only leaves the row marked unread.
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await container.read(notificationRepositoryProvider).markRead(item.id);
+      container.invalidate(notificationsProvider);
+      container.invalidate(adminDashboardProvider);
+    } on AppException catch (error) {
+      if (about == null && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final admin = ref.watch(currentUserProvider)?.isAdmin ?? false;
     final snapshot = ref.watch(notificationsProvider);
     final hasUnread =
         snapshot.value?.any((n) => !n.isRead) ?? false;
@@ -65,16 +108,13 @@ class NotificationsScreen extends ConsumerWidget {
               separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final item = items[index];
+                final about = _about(item, admin: admin);
                 return _NotificationTile(
                   notification: item,
-                  onTap: item.isRead
+                  opens: about != null,
+                  onTap: item.isRead && about == null
                       ? null
-                      : () async {
-                          await ref
-                              .read(notificationRepositoryProvider)
-                              .markRead(item.id);
-                          ref.invalidate(notificationsProvider);
-                        },
+                      : () => _open(context, ref, item, about),
                 );
               },
             );
@@ -86,9 +126,16 @@ class NotificationsScreen extends ConsumerWidget {
 }
 
 class _NotificationTile extends StatelessWidget {
-  const _NotificationTile({required this.notification, this.onTap});
+  const _NotificationTile({
+    required this.notification,
+    required this.opens,
+    this.onTap,
+  });
 
   final AppNotification notification;
+
+  /// Whether tapping leads to another screen, rather than only marking read.
+  final bool opens;
   final VoidCallback? onTap;
 
   @override

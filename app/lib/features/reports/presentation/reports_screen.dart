@@ -147,46 +147,36 @@ class _ProductionSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionHeader(title: 'Production · $periodLabel'),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Bundles produced',
-                value: Fmt.count(bundles),
-                icon: Icons.inventory_2_outlined,
-              ),
+            StatTile(
+              label: 'Bundles produced',
+              value: Fmt.count(bundles),
+              icon: Icons.inventory_2_outlined,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Bags produced',
-                value: Fmt.count(bags),
-                icon: Icons.shopping_bag_outlined,
-              ),
+            StatTile(
+              label: 'Bags produced',
+              value: Fmt.count(bags),
+              icon: Icons.shopping_bag_outlined,
             ),
           ],
         ),
         const SizedBox(height: 12),
-        Row(
+        StatGrid(
           children: [
-            Expanded(
-              child: StatTile(
-                label: 'Wastage material used',
-                value: Fmt.quantity(used),
-                unit: 'kg',
-                icon: Icons.recycling_outlined,
-                tone: used > 0 ? AppTheme.good : null,
-              ),
+            StatTile(
+              label: 'Wastage material used',
+              value: Fmt.quantity(used),
+              unit: 'kg',
+              icon: Icons.recycling_outlined,
+              tone: used > 0 ? AppTheme.good : null,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                label: 'Scrap generated',
-                value: Fmt.quantity(scrap),
-                unit: 'kg',
-                icon: Icons.delete_outline_rounded,
-                tone: scrap > 0 ? AppTheme.low : null,
-              ),
+            StatTile(
+              label: 'Scrap generated',
+              value: Fmt.quantity(scrap),
+              unit: 'kg',
+              icon: Icons.delete_outline_rounded,
+              tone: scrap > 0 ? AppTheme.low : null,
             ),
           ],
         ),
@@ -258,30 +248,22 @@ class _DispatchSection extends ConsumerWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
+                StatGrid(
                   children: [
-                    Expanded(
-                      child: StatTile(
-                        label: 'Bundles dispatched',
-                        value: Fmt.count(bundles),
-                        icon: Icons.local_shipping_outlined,
-                      ),
+                    StatTile(
+                      label: 'Bundles dispatched',
+                      value: Fmt.count(bundles),
+                      icon: Icons.local_shipping_outlined,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Bags dispatched',
-                        value: Fmt.count(bags),
-                        icon: Icons.shopping_bag_outlined,
-                      ),
+                    StatTile(
+                      label: 'Bags dispatched',
+                      value: Fmt.count(bags),
+                      icon: Icons.shopping_bag_outlined,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Vehicles',
-                        value: Fmt.count(inPeriod.length),
-                        icon: Icons.receipt_long_outlined,
-                      ),
+                    StatTile(
+                      label: 'Vehicles',
+                      value: Fmt.count(inPeriod.length),
+                      icon: Icons.receipt_long_outlined,
                     ),
                   ],
                 ),
@@ -322,27 +304,22 @@ class _WastageSection extends ConsumerWidget {
                 .where(test)
                 .fold<double>(0, (total, w) => total + w.quantity);
 
-            return Row(
+            return StatGrid(
               children: [
-                Expanded(
-                  child: StatTile(
-                    label: 'Material lost',
-                    value: Fmt.quantity(
-                        sum((w) => w.source == WastageSource.rawMaterialLoss)),
-                    unit: 'kg',
-                    icon: Icons.delete_outline_rounded,
-                    tone: AppTheme.low,
-                  ),
+                StatTile(
+                  label: 'Material loss',
+                  value: Fmt.quantity(
+                      sum((w) => w.source == WastageSource.rawMaterialLoss)),
+                  unit: 'kg',
+                  icon: Icons.delete_outline_rounded,
+                  tone: AppTheme.low,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: StatTile(
-                    label: 'Recovered',
-                    value: Fmt.quantity(sum((w) => w.reusable)),
-                    unit: 'kg',
-                    icon: Icons.recycling_outlined,
-                    tone: AppTheme.good,
-                  ),
+                StatTile(
+                  label: 'Collected for reuse',
+                  value: Fmt.quantity(sum((w) => w.reusable)),
+                  unit: 'kg',
+                  icon: Icons.recycling_outlined,
+                  tone: AppTheme.good,
                 ),
               ],
             );
