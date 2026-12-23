@@ -36,18 +36,21 @@ class SessionController extends AsyncNotifier<AppUser?> {
   /// Signs in. Throws [AppException] so the form can show the reason inline;
   /// the controller itself never parks in an error state, because a failed
   /// attempt still leaves the user legitimately signed out.
+  ///
+  /// It does not announce "loading" either (A54). The router reads that as a
+  /// session being restored and swaps the form for the splash, so a refusal
+  /// would be handed to a form that is gone, and the person left on a new,
+  /// empty one with nothing said. The form shows its own progress.
   Future<void> signIn({
     required String email,
     required String password,
   }) async {
     final repository = ref.read(authRepositoryProvider);
-    state = const AsyncValue.loading();
 
     try {
       final user = await repository.signIn(email: email, password: password);
       state = AsyncValue.data(user);
     } catch (error, stack) {
-      state = const AsyncValue.data(null);
       throw ErrorMapper.map(error, stack);
     }
   }

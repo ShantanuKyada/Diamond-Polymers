@@ -142,11 +142,21 @@ class AuthRepository {
         stackTrace: stack,
       );
 
-      row = await _client
-          .from('profiles')
-          .select(_core)
-          .eq('auth_user_id', authUserId)
-          .maybeSingle();
+      try {
+        row = await _client
+            .from('profiles')
+            .select(_core)
+            .eq('auth_user_id', authUserId)
+            .maybeSingle();
+      } on PostgrestException catch (error) {
+        // The general wording for a refused query is about saving an entry.
+        throw AppException(
+          kind: AppErrorKind.unexpected,
+          message: 'Your staff profile could not be read. Please try again. '
+              '(${error.code})',
+          technicalDetail: '${error.code}: ${error.message}',
+        );
+      }
     }
 
     if (row == null) {

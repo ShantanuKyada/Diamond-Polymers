@@ -12,10 +12,25 @@
 class AppConfig {
   const AppConfig._();
 
-  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static final String supabaseUrl =
+      projectAddress(const String.fromEnvironment('SUPABASE_URL'));
 
-  static const String supabaseAnonKey =
-      String.fromEnvironment('SUPABASE_ANON_KEY');
+  static final String supabaseAnonKey =
+      const String.fromEnvironment('SUPABASE_ANON_KEY')
+          .replaceAll(RegExp(r'\s'), '');
+
+  /// The project's own address, whatever was copied along with it (A54).
+  ///
+  /// Supabase shows the address with `/rest/v1/` on the end in one place and
+  /// without it in another. Used as pasted, the longer one sends every sign-in
+  /// to a page that does not exist.
+  static String projectAddress(String pasted) {
+    final text = pasted.replaceAll(RegExp(r'\s'), '');
+    if (text.isEmpty) return text;
+    final uri = Uri.tryParse(text.contains('://') ? text : 'https://$text');
+    final isWeb = uri != null && (uri.isScheme('https') || uri.isScheme('http'));
+    return isWeb && uri.host.isNotEmpty ? uri.origin : text;
+  }
 
   /// Shown before anyone signs in, and the fallback for the `factory_name`
   /// setting afterwards. Set it at build time for a different factory:

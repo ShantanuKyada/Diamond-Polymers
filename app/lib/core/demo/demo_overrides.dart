@@ -37,24 +37,29 @@ import 'demo_store.dart';
 ///
 /// Signing in through the demo login screen sets it. A test that renders one
 /// screen on its own has not signed in, so it passes this instead.
+///
+/// [auth] replaces the demo sign-in, which accepts anybody, with one that can
+/// refuse.
 ProviderScope demoScope({
   required Widget child,
   String? signedInProfileId,
   DemoStore? store,
   bool withSampleData = false,
   DateTime Function()? clock,
+  AuthRepository Function(DemoStore store)? auth,
 }) {
   final demoStore = store ?? DemoStore(withSampleData: withSampleData);
   if (signedInProfileId != null) {
     demoStore.signedInProfileId = signedInProfileId;
   }
-  return _scope(demoStore, child, clock: clock);
+  return _scope(demoStore, child, clock: clock, auth: auth);
 }
 
 ProviderScope _scope(
   DemoStore store,
   Widget child, {
   DateTime Function()? clock,
+  AuthRepository Function(DemoStore store)? auth,
 }) {
   return ProviderScope(
     overrides: [
@@ -63,7 +68,7 @@ ProviderScope _scope(
         (ref) => const Stream<AuthState>.empty(),
       ),
       authRepositoryProvider.overrideWith(
-        (ref) => DemoAuthRepository(store),
+        (ref) => auth?.call(store) ?? DemoAuthRepository(store),
       ),
       dashboardRepositoryProvider.overrideWith(
         (ref) {

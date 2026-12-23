@@ -1246,6 +1246,28 @@ counts, and closing stock does too. A day packed only in bags used to read
 "0 bundles". For the order and the bars a bag counts for its share of a bundle,
 pipe for pipe; that figure is not shown, because stock is never converted (A25).
 
+### A54. A refused sign-in says why
+
+The first live APK dropped everybody back on an empty sign-in form with nothing
+said. The session announced "loading" while it signed in, the router took that
+for a session being restored and swapped the form for the splash, and the
+refusal went to a form that no longer existed. The demo never showed it, because
+the demo refuses nobody. The session no longer announces it; the form shows its
+own progress and stays where it is, with what was typed.
+
+The messages are told apart, because each has a different cure: a wrong
+password, no internet, too many tries, a login with no staff profile, and an app
+built with the wrong Supabase key or address. The last two turned everybody away
+while reading as "please try again".
+
+Two things keep a badly configured APK from being made at all. The address is
+cut back to the project's own, since Supabase also shows it with `/rest/v1/` on
+the end. And the build asks Supabase whether it accepts the pair before
+compiling, and refuses the secret key outright.
+
+`supabase/checks/who_can_sign_in.sql` lists every login and what stands in its
+way.
+
 ### Naming
 
 One thing, one word. The admin side said **Punches** where the operator side of

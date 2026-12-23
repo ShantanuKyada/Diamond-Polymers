@@ -75,9 +75,37 @@ jobs:
             exit 1
           fi
 
+          # The project's own address: Supabase also shows it with /rest/v1/ on
+          # the end, and spaces come along with a paste.
+          URL=$(printf '%s' "$URL" | tr -d '[:space:]' | sed -E 's#^(https?://[^/]+).*#\1#')
+          KEY=$(printf '%s' "$KEY" | tr -d '[:space:]')
+
           # Masked so neither can appear in the log, including in any command
           # this workflow echoes later.
           echo "::add-mask::$KEY"
+
+          # An APK can be opened up and read. The secret key ignores every
+          # permission in the database, so it must never go into one.
+          CLAIMS=$(printf '%s' "$KEY" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null || true)
+          if [[ "$KEY" == sb_secret_* || "$CLAIMS" == *service_role* ]]; then
+            echo "::error::SUPABASE_ANON_KEY holds the SECRET key. Use the publishable (anon) key, and replace the secret key in Supabase."
+            exit 1
+          fi
+
+          # Asked now, because an app built with the wrong pair installs, opens
+          # and then turns everybody away at sign-in (A54).
+          ANSWER=$(curl -s -o /dev/null -m 20 --retry 2 -w '%{http_code}' \
+            -H "apikey: $KEY" "$URL/auth/v1/settings" || true)
+          case "$ANSWER" in
+            200) echo "Supabase accepts this address and key." ;;
+            401|403)
+              echo "::error::Supabase refused SUPABASE_ANON_KEY. Copy the publishable (anon) key of the same project as SUPABASE_URL."
+              exit 1 ;;
+            *)
+              echo "::error::No Supabase project answered at SUPABASE_URL (answer: $ANSWER). It should look like https://xxxx.supabase.co, and the project must not be paused."
+              exit 1 ;;
+          esac
+
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
 

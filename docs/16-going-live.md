@@ -158,6 +158,9 @@ unzips the file.
 GitHub → the repository → Settings → Secrets and variables → Actions → *New
 repository secret*, twice.
 
+The build asks Supabase whether it accepts the two before compiling, and stops
+with the reason if it does not. It also refuses the secret key.
+
 ### While you are there: the signing key
 
 Without it, Android refuses to install a new build over an old one — every CI
@@ -224,7 +227,9 @@ where  u.email = 'admin@diamondpolymers.local'
    a login the same way — from then on the app calls
    `link_profile_to_auth_user()` and you never touch SQL again.
 
-If somebody cannot sign in, `supabase/checks/diagnose_login.sql` says why.
+If somebody cannot sign in, the app says why, and
+`supabase/checks/who_can_sign_in.sql` lists every login with what stands in its
+way. `supabase/checks/diagnose_login.sql` has the repairs.
 
 ---
 

@@ -115,13 +115,7 @@ class ErrorMapper {
 
     if (error is AppException) return error;
 
-    if (error is AuthException) {
-      return AppException(
-        kind: AppErrorKind.authentication,
-        message: _authMessage(error),
-        technicalDetail: error.message,
-      );
-    }
+    if (error is AuthException) return _mapAuth(error);
 
     if (error is PostgrestException) {
       final kind = _sqlStateKinds[error.code];
@@ -190,15 +184,66 @@ class ErrorMapper {
     );
   }
 
-  static String _authMessage(AuthException error) {
+  /// Why somebody could not sign in (A54).
+  ///
+  /// Kept apart because each has a different cure, and only the first is in
+  /// the hands of the person typing: a wrong password, no internet, and a copy
+  /// of the app built for the wrong project used to read the same.
+  static AppException _mapAuth(AuthException error) {
     final raw = error.message.toLowerCase();
+
+    AppException because(AppErrorKind kind, String message) => AppException(
+          kind: kind,
+          message: message,
+          technicalDetail: '${error.statusCode}: ${error.message}',
+        );
+
     if (raw.contains('invalid login') || raw.contains('invalid credentials')) {
-      return 'Incorrect email or password.';
+      return because(
+          AppErrorKind.authentication, 'Incorrect email or password.');
     }
     if (raw.contains('email not confirmed')) {
-      return 'This account has not been confirmed yet.';
+      return because(AppErrorKind.authentication,
+          'This account has not been confirmed yet.');
     }
-    return 'Sign-in failed. Please try again.';
+    if (error.statusCode == '429') {
+      return because(AppErrorKind.authentication,
+          'Too many tries. Wait a few minutes and try again.');
+    }
+
+    // Supabase answers this before looking at the email or the password.
+    if (raw.contains('invalid api key') || raw.contains('no api key')) {
+      return because(
+          AppErrorKind.notConfigured,
+          'This app was built with the wrong Supabase key, so nobody can sign '
+          'in. It has to be built again with the right key.');
+    }
+
+    // Never reached a server, or reached one that is having trouble. An answer
+    // that is not JSON came from something that is not a Supabase project.
+    final notSupabase = error is AuthUnknownException ||
+        error.statusCode == '404' ||
+        raw.contains('formatexception');
+    if (error is AuthRetryableFetchException && !notSupabase) {
+      return error.statusCode == null
+          ? because(AppErrorKind.network,
+              'No connection. Check the network and try again.')
+          : because(AppErrorKind.network,
+              'The server is not answering. Wait a minute and try again.');
+    }
+    if (notSupabase) {
+      return because(
+          AppErrorKind.notConfigured,
+          'This app was built with the wrong Supabase address, so nobody can '
+          'sign in. It has to be built again with the right address.');
+    }
+
+    final code = error.code;
+    return because(
+        AppErrorKind.authentication,
+        code == null
+            ? 'Sign-in failed. Please try again.'
+            : 'Sign-in failed. Please try again. ($code)');
   }
 
   static bool _looksLikeNetworkFailure(String text) {
