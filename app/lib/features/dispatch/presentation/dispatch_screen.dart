@@ -7,7 +7,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/attempt_key.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../../core/widgets/panels.dart';
+import '../../../core/widgets/show_older.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../cancelling/domain/cancellation.dart';
 import '../../cancelling/presentation/cancel_entry.dart';
@@ -41,10 +43,11 @@ class DispatchScreen extends ConsumerWidget {
       ),
       body: PageBody(child: RefreshIndicator(
         onRefresh: () async => ref.refresh(dispatchesProvider.future),
-        child: AsyncView<List<Dispatch>>(
+        child: AsyncView<History<Dispatch>>(
           value: dispatches,
           onRetry: () => ref.invalidate(dispatchesProvider),
-          builder: (context, rows) {
+          builder: (context, history) {
+            final rows = history.rows;
             if (rows.isEmpty) {
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -93,6 +96,11 @@ class DispatchScreen extends ConsumerWidget {
                   _DispatchCard(dispatch: dispatch),
                   const SizedBox(height: 12),
                 ],
+                ShowOlder(
+                  value: dispatches,
+                  list: EntryKind.dispatch,
+                  reload: () => ref.invalidate(dispatchesProvider),
+                ),
               ],
             );
           },

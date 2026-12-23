@@ -1268,6 +1268,37 @@ compiling, and refuses the secret key outright.
 `supabase/checks/who_can_sign_in.sql` lists every login and what stands in its
 way.
 
+### A55. A history list is whole days, and goes back to the first
+
+Production, Material and Wastage stopped at the newest 100 entries and Dispatch
+at 200 product lines, with nothing to say so. Older entries could not be seen or
+cancelled; the last day on the list showed a total that was too low; and the
+last dispatch could be missing products, on its challan as well.
+
+`latestDays()` loads at least 100 rows and goes on to the end of the day it is
+in, so no day and no dispatch is ever cut. "Show older" asks for twice as many.
+The lists are ordered by the day of the entry, then the time it was recorded; a
+dispatch entered late now sits under its own day, as production always has.
+
+The Production filter counted one day too many: "Last 7 days" covered eight. It
+now holds a number of days, today included, the same as Reports. It used to hold
+a date, so on a phone left open overnight it also grew by a day.
+
+### A56. A forgotten password
+
+"Forgot password?" on the sign-in form emails a code, takes a new password with
+it, and signs the person in. A code and not a link: a link has to find its way
+from the mail app back into this one, and mail scanners open links, which uses
+them up.
+
+The app does not say whether an address has a login, because Supabase does not
+either: the answer would tell anybody who works here. Leaving before a password
+is saved signs the session of that code out again.
+
+It needs an email account connected in Supabase once:
+`docs/18-password-reset-email.md`. Until then the app says that it cannot send
+email yet.
+
 ### Naming
 
 One thing, one word. The admin side said **Punches** where the operator side of

@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../../core/widgets/panels.dart';
+import '../../../core/widgets/show_older.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../cancelling/domain/cancellation.dart';
 import '../../cancelling/presentation/cancel_entry.dart';
@@ -20,12 +22,15 @@ class MaterialEntriesTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final entries = ref.watch(materialEntriesProvider);
+
     return RefreshIndicator(
       onRefresh: () async => ref.refresh(materialEntriesProvider.future),
-      child: AsyncView<List<MaterialEntry>>(
-        value: ref.watch(materialEntriesProvider),
+      child: AsyncView<History<MaterialEntry>>(
+        value: entries,
         onRetry: () => ref.invalidate(materialEntriesProvider),
-        builder: (context, rows) {
+        builder: (context, history) {
+          final rows = history.rows;
           if (rows.isEmpty) {
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -48,11 +53,19 @@ class MaterialEntriesTab extends ConsumerWidget {
           return ListView.builder(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            itemCount: days.length,
+            itemCount: days.length + 1,
             itemBuilder: (context, index) {
-              final entries = byDay[days[index]]!;
-              final day = entries.first.entryDate;
-              final total = entries.live.fold<double>(
+              if (index == days.length) {
+                return ShowOlder(
+                  value: entries,
+                  list: EntryKind.material,
+                  reload: () => ref.invalidate(materialEntriesProvider),
+                );
+              }
+
+              final onDay = byDay[days[index]]!;
+              final day = onDay.first.entryDate;
+              final total = onDay.live.fold<double>(
                 0,
                 (sum, e) => sum + e.totalKg,
               );
@@ -70,7 +83,7 @@ class MaterialEntriesTab extends ConsumerWidget {
                   Card(
                     child: Column(
                       children: [
-                        for (final (i, entry) in entries.indexed) ...[
+                        for (final (i, entry) in onDay.indexed) ...[
                           if (i > 0) const Divider(height: 1),
                           _MaterialTile(entry: entry),
                         ],

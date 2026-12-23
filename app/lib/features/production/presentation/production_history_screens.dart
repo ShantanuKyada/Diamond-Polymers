@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../../core/widgets/panels.dart';
+import '../../../core/widgets/show_older.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../cancelling/domain/cancellation.dart';
 import '../../cancelling/presentation/cancel_entry.dart';
@@ -122,7 +124,7 @@ class _ProductionRecordsScreenState
     );
   }
 
-  Widget _production(AsyncValue<List<ProductionEntry>> entries) {
+  Widget _production(AsyncValue<History<ProductionEntry>> entries) {
     return Column(
       children: [
         if (_filter.activeCount > 0)
@@ -134,11 +136,12 @@ class _ProductionRecordsScreenState
           child: RefreshIndicator(
             onRefresh: () async =>
                 ref.refresh(productionRecordsProvider(_filter).future),
-            child: AsyncView<List<ProductionEntry>>(
+            child: AsyncView<History<ProductionEntry>>(
               value: entries,
               onRetry: () =>
                   ref.invalidate(productionRecordsProvider(_filter)),
-              builder: (context, rows) {
+              builder: (context, history) {
+                final rows = history.rows;
                 if (rows.isEmpty) {
                   return ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -161,7 +164,16 @@ class _ProductionRecordsScreenState
                   );
                 }
 
-                return _GroupedEntryList(rows: rows, showOperator: true);
+                return _GroupedEntryList(
+                  rows: rows,
+                  showOperator: true,
+                  footer: ShowOlder(
+                    value: entries,
+                    list: _filter,
+                    reload: () =>
+                        ref.invalidate(productionRecordsProvider(_filter)),
+                  ),
+                );
               },
             ),
           ),
@@ -206,6 +218,7 @@ class _GroupedEntryList extends StatelessWidget {
     required this.showOperator,
     this.oldestFirst = false,
     this.header,
+    this.footer,
   });
 
   final List<ProductionEntry> rows;
@@ -216,6 +229,7 @@ class _GroupedEntryList extends StatelessWidget {
   final bool oldestFirst;
 
   final Widget? header;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -239,9 +253,10 @@ class _GroupedEntryList extends StatelessWidget {
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-      itemCount: days.length + offset,
+      itemCount: days.length + offset + (footer == null ? 0 : 1),
       itemBuilder: (context, index) {
         if (index < offset) return header!;
+        if (index == days.length + offset) return footer!;
 
         final day = days[index - offset];
         final entries = byDay[day]!;
@@ -608,7 +623,7 @@ class _FilterSheetState extends State<_FilterSheet> {
               runSpacing: 8,
               children: [
                 _period('Any time', null),
-                _period('Today', 0),
+                _period('Today', 1),
                 _period('Last 7 days', 7),
                 _period('Last 30 days', 30),
               ],
@@ -668,26 +683,11 @@ class _FilterSheetState extends State<_FilterSheet> {
   }
 
   Widget _period(String label, int? days) {
-    final active = days == null
-        ? _draft.from == null
-        : _draft.from != null &&
-            _draft.from!.difference(DateTime.now()).inDays.abs() == days;
-
     return ChoiceChip(
       label: Text(label),
-      selected: active,
-      onSelected: (_) => setState(() {
-        if (days == null) {
-          _draft = _draft.copyWith(clearDates: true);
-        } else {
-          final now = DateTime.now();
-          _draft = _draft.copyWith(
-            from: DateTime(now.year, now.month, now.day)
-                .subtract(Duration(days: days)),
-            to: now,
-          );
-        }
-      }),
+      selected: _draft.days == days,
+      onSelected: (_) => setState(() =>
+          _draft = _draft.copyWith(days: days, clearDays: days == null)),
     );
   }
 

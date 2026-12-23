@@ -3,8 +3,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/every_row.dart';
+import '../../../core/supabase/latest_days.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../auth/presentation/session_controller.dart';
 import '../../cancelling/domain/cancellation.dart';
 
@@ -125,20 +127,24 @@ class WastageRepository {
     }
   }
 
-  Future<List<WastageEntry>> list({int limit = 100}) async {
+  /// The newest entries, in whole days (A55).
+  Future<History<WastageEntry>> history({int atLeast = historyStep}) async {
     try {
-      final rows = await _client
-          .from('v_wastage_entries')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(limit);
-      return rows.map(WastageEntry.from).toList(growable: false);
+      final (rows, hasOlder) = await latestDays(
+        _client.from('v_wastage_entries').select(),
+        day: 'entry_date',
+        atLeast: atLeast,
+      );
+      return History(
+        rows.map(WastageEntry.from).toList(growable: false),
+        hasOlder: hasOlder,
+      );
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
   }
 
-  /// Every entry from [from] on, for adding up. [list] stops at its limit.
+  /// Every entry from [from] on, for adding up.
   Future<List<WastageEntry>> since(DateTime from) async {
     try {
       final rows = await everyRow(_client
@@ -159,6 +165,9 @@ final wastageRepositoryProvider = Provider<WastageRepository>((ref) {
   return WastageRepository(ref.watch(supabaseClientProvider));
 });
 
-final wastageEntriesProvider = FutureProvider<List<WastageEntry>>((ref) async {
-  return ref.watch(wastageRepositoryProvider).list();
+/// The size is read, not watched: see [ShowOlder].
+final wastageEntriesProvider = FutureProvider<History<WastageEntry>>((ref) async {
+  return ref
+      .watch(wastageRepositoryProvider)
+      .history(atLeast: ref.read(historySizeProvider(EntryKind.wastage)));
 });

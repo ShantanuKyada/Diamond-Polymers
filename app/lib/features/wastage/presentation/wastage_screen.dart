@@ -7,7 +7,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/attempt_key.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../../core/widgets/panels.dart';
+import '../../../core/widgets/show_older.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../cancelling/domain/cancellation.dart';
 import '../../cancelling/presentation/cancel_entry.dart';
@@ -40,10 +42,11 @@ class WastageScreen extends ConsumerWidget {
       ),
       body: PageBody(child: RefreshIndicator(
         onRefresh: () async => ref.refresh(wastageEntriesProvider.future),
-        child: AsyncView<List<WastageEntry>>(
+        child: AsyncView<History<WastageEntry>>(
           value: entries,
           onRetry: () => ref.invalidate(wastageEntriesProvider),
-          builder: (context, rows) {
+          builder: (context, history) {
+            final rows = history.rows;
             if (rows.isEmpty) {
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -100,6 +103,11 @@ class WastageScreen extends ConsumerWidget {
                       ],
                     ],
                   ),
+                ),
+                ShowOlder(
+                  value: entries,
+                  list: EntryKind.wastage,
+                  reload: () => ref.invalidate(wastageEntriesProvider),
                 ),
               ],
             );

@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/supabase/latest_days.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../auth/presentation/session_controller.dart';
 import '../../cancelling/domain/cancellation.dart';
 
@@ -79,15 +81,19 @@ class MixtureRepository {
     }
   }
 
-  /// Every material entry, newest first, cancelled ones included (A52).
-  Future<List<MaterialEntry>> list({int limit = 100}) async {
+  /// The newest material entries, in whole days (A55), cancelled ones included
+  /// (A52).
+  Future<History<MaterialEntry>> history({int atLeast = historyStep}) async {
     try {
-      final rows = await _client
-          .from('v_mixture_entries_wide')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(limit);
-      return rows.map(MaterialEntry.from).toList(growable: false);
+      final (rows, hasOlder) = await latestDays(
+        _client.from('v_mixture_entries_wide').select(),
+        day: 'entry_date',
+        atLeast: atLeast,
+      );
+      return History(
+        rows.map(MaterialEntry.from).toList(growable: false),
+        hasOlder: hasOlder,
+      );
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
@@ -260,6 +266,9 @@ class MaterialEntry implements Cancellable {
   }
 }
 
-final materialEntriesProvider = FutureProvider<List<MaterialEntry>>((ref) {
-  return ref.watch(mixtureRepositoryProvider).list();
+/// The size is read, not watched: see [ShowOlder].
+final materialEntriesProvider = FutureProvider<History<MaterialEntry>>((ref) async {
+  return ref
+      .watch(mixtureRepositoryProvider)
+      .history(atLeast: ref.read(historySizeProvider(EntryKind.material)));
 });

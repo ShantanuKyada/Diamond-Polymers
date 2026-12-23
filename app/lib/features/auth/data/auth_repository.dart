@@ -41,6 +41,59 @@ class AuthRepository {
     }
   }
 
+  /// Emails a code to somebody who forgot their password (A56).
+  ///
+  /// Supabase says nothing when no login has that address, on purpose: an
+  /// answer would let anybody find out who works here. So neither does the app.
+  Future<void> sendResetCode(String email) async {
+    try {
+      await _client.auth.resetPasswordForEmail(email.trim());
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Trades the emailed code for a session, which is what [setNewPassword]
+  /// needs. A code works once, so this is called once per code.
+  Future<void> acceptResetCode({
+    required String email,
+    required String code,
+  }) async {
+    try {
+      await _client.auth.verifyOTP(
+        email: email.trim(),
+        token: code.trim(),
+        type: OtpType.recovery,
+      );
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Saves the new password and returns the person it belongs to. Only after
+  /// [acceptResetCode], whose session says who that is.
+  Future<AppUser> setNewPassword(String password) async {
+    try {
+      final user = _client.auth.currentUser;
+      if (user == null) {
+        throw const AppException(
+          kind: AppErrorKind.authentication,
+          message: 'That code has been used. Please send a new one.',
+        );
+      }
+
+      try {
+        await _client.auth.updateUser(UserAttributes(password: password));
+      } on AuthException catch (error) {
+        // The one they already had. They know it now, which is all this is for.
+        if (error.code != 'same_password') rethrow;
+      }
+      return await _loadProfile(user.id);
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
   Future<void> signOut() async {
     try {
       await _client.auth.signOut();

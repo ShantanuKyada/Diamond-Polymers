@@ -3,8 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/every_row.dart';
+import '../../../core/supabase/latest_days.dart';
 import '../../../core/supabase/supabase_providers.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../auth/presentation/session_controller.dart';
 import '../domain/production.dart';
 
@@ -62,19 +65,18 @@ class ProductionRepository {
     }
   }
 
-  Future<List<ProductionEntry>> list({
+  /// The newest entries [filter] matches, in whole days (A55). [today] is what
+  /// its period counts back from.
+  Future<History<ProductionEntry>> history({
     ProductionFilter filter = const ProductionFilter(),
-    int limit = 100,
-    bool oldestFirst = false,
+    DateTime? today,
+    int atLeast = historyStep,
   }) async {
     try {
       var query = _client.from('v_production_entries').select();
 
-      if (filter.from != null) {
-        query = query.gte('entry_date', Fmt.isoDate(filter.from!));
-      }
-      if (filter.to != null) {
-        query = query.lte('entry_date', Fmt.isoDate(filter.to!));
+      if (filter.since(today ?? DateTime.now()) case final from?) {
+        query = query.gte('entry_date', Fmt.isoDate(from));
       }
       if (filter.machineId != null) {
         query = query.eq('machine_id', filter.machineId!);
@@ -86,23 +88,30 @@ class ProductionRepository {
         query = query.eq('pipe_type_id', filter.pipeTypeId!);
       }
 
-      final rows = await query
-          .order('entry_date', ascending: oldestFirst)
-          .order('created_at', ascending: oldestFirst)
-          .limit(limit);
-      return rows.map(ProductionEntry.from).toList(growable: false);
+      final (rows, hasOlder) =
+          await latestDays(query, day: 'entry_date', atLeast: atLeast);
+      return History(
+        rows.map(ProductionEntry.from).toList(growable: false),
+        hasOlder: hasOlder,
+      );
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
   }
 
-  /// Every entry from [from] on, for adding up. [list] stops at its limit.
-  Future<List<ProductionEntry>> since(DateTime from) async {
+  /// Every entry from [from] on, for adding up: everybody's, or one operator's.
+  Future<List<ProductionEntry>> since(
+    DateTime from, {
+    String? operatorId,
+  }) async {
     try {
-      final rows = await everyRow(_client
+      var query = _client
           .from('v_production_entries')
           .select()
-          .gte('entry_date', Fmt.isoDate(from))
+          .gte('entry_date', Fmt.isoDate(from));
+      if (operatorId != null) query = query.eq('operator_id', operatorId);
+
+      final rows = await everyRow(query
           .order('created_at', ascending: true)
           .order('id', ascending: true));
       return rows.map(ProductionEntry.from).toList(growable: false);
@@ -119,9 +128,14 @@ final productionRepositoryProvider = Provider<ProductionRepository>((ref) {
 
 /// The admin list, keyed by its filter so each combination is cached separately.
 final productionRecordsProvider =
-    FutureProvider.family<List<ProductionEntry>, ProductionFilter>(
+    FutureProvider.family<History<ProductionEntry>, ProductionFilter>(
         (ref, filter) async {
-  return ref.watch(productionRepositoryProvider).list(filter: filter);
+  return ref.watch(productionRepositoryProvider).history(
+        filter: filter,
+        today: ref.watch(todayProvider),
+        // Read, not watched: see [ShowOlder].
+        atLeast: ref.read(historySizeProvider(filter)),
+      );
 });
 
 /// How far back My Entries looks: today and the six days before it (A32).
@@ -142,12 +156,7 @@ final myProductionProvider = FutureProvider<List<ProductionEntry>>((ref) async {
   final me = ref.watch(currentUserProvider);
   if (me == null) return const [];
 
-  return ref.watch(productionRepositoryProvider).list(
-        filter: ProductionFilter(
-          operatorId: me.profileId,
-          from: myEntriesSince(),
-        ),
-        limit: 200,
-        oldestFirst: true,
-      );
+  return ref
+      .watch(productionRepositoryProvider)
+      .since(myEntriesSince(), operatorId: me.profileId);
 });

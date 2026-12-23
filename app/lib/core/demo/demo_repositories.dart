@@ -13,6 +13,7 @@ import '../../features/notifications/data/notification_repository.dart';
 import '../../features/notifications/domain/app_notification.dart';
 import '../error/app_exception.dart';
 import '../utils/formatters.dart';
+import '../utils/history.dart';
 import 'demo_store.dart';
 
 /// Offline implementations of every repository, backed by [DemoStore].
@@ -131,6 +132,24 @@ class DemoAuthRepository implements AuthRepository {
       return _signedIn!;
     });
   }
+
+  /// The demo sends no email and takes any six digits; the screen says so.
+  String? _resetFor;
+
+  @override
+  Future<void> sendResetCode(String email) => _latency(() {});
+
+  @override
+  Future<void> acceptResetCode({
+    required String email,
+    required String code,
+  }) {
+    return _latency(() => _resetFor = email);
+  }
+
+  @override
+  Future<AppUser> setNewPassword(String password) =>
+      signIn(email: _resetFor!, password: password);
 
   @override
   Future<void> signOut() async {
@@ -633,15 +652,25 @@ class DemoMixtureRepository implements MixtureRepository {
   }
 
   @override
-  Future<List<MaterialEntry>> list({int limit = 100}) async {
-    return _latency(() => [
-          for (final row in _store.mixtures.reversed.take(limit))
+  Future<History<MaterialEntry>> history({int atLeast = historyStep}) {
+    return _latency(() {
+      final (rows, hasOlder) = latestDemoDays(
+        _store.mixtures,
+        day: 'entry_date',
+        atLeast: atLeast,
+      );
+      return History(
+        [
+          for (final row in rows)
             MaterialEntry.from({
               ...row,
               'id': row['mixture_entry_id'],
               'total_quantity': row['charged_kg'],
             }),
-        ]);
+        ],
+        hasOlder: hasOlder,
+      );
+    });
   }
 }
 

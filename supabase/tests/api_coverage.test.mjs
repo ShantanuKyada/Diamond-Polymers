@@ -115,7 +115,12 @@ for (const file of repoFiles) {
       [...w[1].matchAll(/'([a-z_0-9]+)'\s*:/g)].forEach((k) => cols.add(k[1]));
     }
 
-    const model = text.match(/map\((\w+)\.from\)/) ?? text.match(/(\w+)\.from(?:Rows)?\(rows\)/);
+    // The columns a history list is cut and ordered by (latest_days.dart).
+    for (const c of text.matchAll(/\b(?:day|id):\s*'([a-z_0-9]+)'/g)) cols.add(c[1]);
+
+    // Parsed in this statement, or in the `return` straight after it.
+    const parsed = text + (src.slice(m.index + text.length).match(/^;\s*return [^;]*;/)?.[0] ?? '');
+    const model = parsed.match(/map\((\w+)\.from\)/) ?? parsed.match(/(\w+)\.from(?:Rows)?\(rows\)/);
     const modelName = model?.[1];
 
     // The model's keys are the contract only when the query asks for

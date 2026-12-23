@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/error/app_exception.dart';
+import 'forgot_password_screen.dart';
 import 'session_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -50,6 +51,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  void _forgotPassword() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ForgotPasswordScreen(email: _emailController.text),
+      ),
+    );
   }
 
   @override
@@ -151,31 +160,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                     if (_error != null) ...[
                       const SizedBox(height: 20),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: scheme.errorContainer,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.error_outline_rounded,
-                              size: 20,
-                              color: scheme.onErrorContainer,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _error!.message,
-                                style: theme.textTheme.bodyMedium
-                                    ?.copyWith(color: scheme.onErrorContainer),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      AuthErrorBox(_error!.message),
                     ],
 
                     if (AppConfig.demoMode) ...[
@@ -221,6 +206,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2.5),
                             )
                           : const Text('Sign in'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _submitting ? null : _forgotPassword,
+                      child: const Text('Forgot password?'),
                     ),
                   ],
                 ),

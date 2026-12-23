@@ -211,6 +211,23 @@ class ErrorMapper {
           'Too many tries. Wait a few minutes and try again.');
     }
 
+    // A forgotten password (A56).
+    if (error.code == 'otp_expired') {
+      return because(AppErrorKind.validation,
+          'That code is wrong or too old. Check it, or send a new one.');
+    }
+    if (error is AuthWeakPasswordException || error.code == 'weak_password') {
+      // Supabase's own sentence says which rule the project has set.
+      return because(AppErrorKind.validation, error.message);
+    }
+    if (error.code == 'email_address_not_authorized' ||
+        raw.contains('error sending')) {
+      return because(
+          AppErrorKind.notConfigured,
+          'The app cannot send email yet. Ask your administrator for a new '
+          'password.');
+    }
+
     // Supabase answers this before looking at the email or the password.
     if (raw.contains('invalid api key') || raw.contains('no api key')) {
       return because(

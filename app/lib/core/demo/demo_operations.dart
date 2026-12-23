@@ -7,6 +7,7 @@ import '../../features/staff/data/staff_repository.dart';
 import '../../features/wastage/data/wastage_repository.dart';
 import '../error/app_exception.dart';
 import '../utils/formatters.dart';
+import '../utils/history.dart';
 import '../../features/masters/domain/masters.dart';
 import 'demo_store.dart';
 
@@ -184,71 +185,69 @@ class DemoProductionRepository implements ProductionRepository {
   }
 
   @override
-  Future<List<ProductionEntry>> list({
+  Future<History<ProductionEntry>> history({
     ProductionFilter filter = const ProductionFilter(),
-    int limit = 100,
-    bool oldestFirst = false,
-  }) async {
+    DateTime? today,
+    int atLeast = historyStep,
+  }) {
     return _latency(() {
-      final rows = <Map<String, dynamic>>[];
-
-      for (final entry in _store.productionEntries) {
-        final date = DateTime.tryParse(entry['entry_date'] as String? ?? '');
-
-        if (filter.from != null &&
-            date != null &&
-            date.isBefore(DateTime(filter.from!.year, filter.from!.month,
-                filter.from!.day))) {
-          continue;
-        }
-        if (filter.machineId != null &&
-            entry['machine_id'] != filter.machineId) {
-          continue;
-        }
-        if (filter.operatorId != null &&
-            entry['operator_id'] != filter.operatorId) {
-          continue;
-        }
-        if (filter.pipeTypeId != null &&
-            entry['pipe_type_id'] != filter.pipeTypeId) {
-          continue;
-        }
-
-        // The store holds ids; the view the app reads carries names too.
-        rows.add({
-          ...entry,
-          'machine_name': _store.nameOf(
-              _store.machines, 'id', entry['machine_id'] as String),
-          'operator_name': _store.nameOf(
-              _store.staff, 'id', entry['operator_id'] as String),
-          'shift_name':
-              _store.nameOf(_store.shifts, 'id', entry['shift_id'] as String),
-          'pipe_type_name': _store.nameOf(
-              _store.pipeTypes, 'id', entry['pipe_type_id'] as String),
-          'pipe_size_name': _store.nameOf(
-              _store.pipeSizes, 'id', entry['pipe_size_id'] as String),
-        });
-      }
-
-      rows.sort((a, b) {
-        final byTime =
-            (a['created_at'] as String).compareTo(b['created_at'] as String);
-        return oldestFirst ? byTime : -byTime;
-      });
-
-      return rows
-          .take(limit)
-          .map(ProductionEntry.from)
-          .toList(growable: false);
+      final (rows, hasOlder) = latestDemoDays(
+        _rows(filter, filter.since(today ?? DateTime.now())),
+        day: 'entry_date',
+        atLeast: atLeast,
+      );
+      return History(
+        rows.map(ProductionEntry.from).toList(growable: false),
+        hasOlder: hasOlder,
+      );
     });
   }
 
   @override
-  Future<List<ProductionEntry>> since(DateTime from) => list(
-        filter: ProductionFilter(from: from),
-        limit: _store.productionEntries.length,
-        oldestFirst: true,
-      );
+  Future<List<ProductionEntry>> since(DateTime from, {String? operatorId}) {
+    return _latency(() => [
+          for (final row
+              in _rows(ProductionFilter(operatorId: operatorId), from))
+            ProductionEntry.from(row),
+        ]);
+  }
+
+  Iterable<Map<String, dynamic>> _rows(
+    ProductionFilter filter,
+    DateTime? from,
+  ) sync* {
+    for (final entry in _store.productionEntries) {
+      final date = DateTime.tryParse(entry['entry_date'] as String? ?? '');
+
+      if (from != null && date != null && date.isBefore(from)) continue;
+      if (filter.machineId != null && entry['machine_id'] != filter.machineId) {
+        continue;
+      }
+      if (filter.operatorId != null &&
+          entry['operator_id'] != filter.operatorId) {
+        continue;
+      }
+      if (filter.pipeTypeId != null &&
+          entry['pipe_type_id'] != filter.pipeTypeId) {
+        continue;
+      }
+
+      // The store holds ids; the view the app reads carries names too.
+      yield {
+        ...entry,
+        'machine_name':
+            _store.nameOf(_store.machines, 'id', entry['machine_id'] as String),
+        'operator_name':
+            _store.nameOf(_store.staff, 'id', entry['operator_id'] as String),
+        'shift_name':
+            _store.nameOf(_store.shifts, 'id', entry['shift_id'] as String),
+        'pipe_type_name': _store.nameOf(
+            _store.pipeTypes, 'id', entry['pipe_type_id'] as String),
+        'pipe_size_name': _store.nameOf(
+            _store.pipeSizes, 'id', entry['pipe_size_id'] as String),
+      };
+    }
+  }
 }
 
 // =============================================================================
@@ -412,15 +411,22 @@ class DemoDispatchRepository implements DispatchRepository {
   }
 
   @override
-  Future<List<Dispatch>> list({int limit = 200}) async {
-    return _latency(() => Dispatch.fromRows([..._store.dispatchRows]));
+  Future<History<Dispatch>> history({int atLeast = historyStep}) {
+    return _latency(() {
+      final (rows, hasOlder) = latestDemoDays(
+        _store.dispatchRows,
+        day: 'dispatch_date',
+        atLeast: atLeast,
+      );
+      return History(Dispatch.fromRows(rows), hasOlder: hasOlder);
+    });
   }
 
   @override
-  Future<List<Dispatch>> since(DateTime from) async => [
-        for (final dispatch in await list())
+  Future<List<Dispatch>> since(DateTime from) => _latency(() => [
+        for (final dispatch in Dispatch.fromRows(_store.dispatchRows))
           if (!dispatch.date.isBefore(from)) dispatch,
-      ];
+      ]);
 }
 
 // =============================================================================
@@ -525,18 +531,25 @@ class DemoWastageRepository implements WastageRepository {
   }
 
   @override
-  Future<List<WastageEntry>> list({int limit = 100}) async {
-    return _latency(() => _store.wastageRows
-        .take(limit)
-        .map(WastageEntry.from)
-        .toList(growable: false));
+  Future<History<WastageEntry>> history({int atLeast = historyStep}) {
+    return _latency(() {
+      final (rows, hasOlder) = latestDemoDays(
+        _store.wastageRows,
+        day: 'entry_date',
+        atLeast: atLeast,
+      );
+      return History(
+        rows.map(WastageEntry.from).toList(growable: false),
+        hasOlder: hasOlder,
+      );
+    });
   }
 
   @override
-  Future<List<WastageEntry>> since(DateTime from) async => [
-        for (final entry in await list(limit: _store.wastageRows.length))
+  Future<List<WastageEntry>> since(DateTime from) => _latency(() => [
+        for (final entry in _store.wastageRows.map(WastageEntry.from))
           if (!entry.entryDate.isBefore(from)) entry,
-      ];
+      ]);
 }
 
 // =============================================================================

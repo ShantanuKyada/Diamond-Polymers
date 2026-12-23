@@ -3,8 +3,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
 import '../../../core/supabase/every_row.dart';
+import '../../../core/supabase/latest_days.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/history.dart';
 import '../../auth/presentation/session_controller.dart';
 import '../../cancelling/domain/cancellation.dart';
 
@@ -120,7 +122,10 @@ class Dispatch implements Cancellable {
       ));
     }
 
-    dispatches.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    dispatches.sort((a, b) {
+      final byDay = b.date.compareTo(a.date);
+      return byDay != 0 ? byDay : b.createdAt.compareTo(a.createdAt);
+    });
     return dispatches;
   }
 }
@@ -179,20 +184,22 @@ class DispatchRepository {
     }
   }
 
-  Future<List<Dispatch>> list({int limit = 200}) async {
+  /// The newest dispatches, in whole days, so never part of one (A55).
+  Future<History<Dispatch>> history({int atLeast = historyStep}) async {
     try {
-      final rows = await _client
-          .from('v_dispatch_lines')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(limit);
-      return Dispatch.fromRows(rows);
+      final (rows, hasOlder) = await latestDays(
+        _client.from('v_dispatch_lines').select(),
+        day: 'dispatch_date',
+        id: 'line_id',
+        atLeast: atLeast,
+      );
+      return History(Dispatch.fromRows(rows), hasOlder: hasOlder);
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
   }
 
-  /// Every dispatch from [from] on, for adding up. [list] stops at its limit.
+  /// Every dispatch from [from] on, for adding up.
   Future<List<Dispatch>> since(DateTime from) async {
     try {
       final rows = await everyRow(_client
@@ -213,6 +220,9 @@ final dispatchRepositoryProvider = Provider<DispatchRepository>((ref) {
   return DispatchRepository(ref.watch(supabaseClientProvider));
 });
 
-final dispatchesProvider = FutureProvider<List<Dispatch>>((ref) async {
-  return ref.watch(dispatchRepositoryProvider).list();
+/// The size is read, not watched: see [ShowOlder].
+final dispatchesProvider = FutureProvider<History<Dispatch>>((ref) async {
+  return ref
+      .watch(dispatchRepositoryProvider)
+      .history(atLeast: ref.read(historySizeProvider(EntryKind.dispatch)));
 });

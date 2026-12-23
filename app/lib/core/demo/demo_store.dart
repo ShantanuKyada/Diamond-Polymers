@@ -1141,3 +1141,26 @@ class DemoStore {
     });
   }
 }
+
+/// [latestDays] over the demo's own rows: whole days, newest first (A55).
+(List<Map<String, dynamic>>, bool hasOlder) latestDemoDays(
+  Iterable<Map<String, dynamic>> rows, {
+  required String day,
+  required int atLeast,
+}) {
+  String text(Map<String, dynamic> row, String key) =>
+      row[key] as String? ?? '';
+
+  final sorted = [...rows]..sort((a, b) {
+      final byDay = text(b, day).compareTo(text(a, day));
+      return byDay != 0
+          ? byDay
+          : text(b, 'created_at').compareTo(text(a, 'created_at'));
+    });
+  if (sorted.length <= atLeast) return (sorted, false);
+
+  final from = text(sorted[atLeast - 1], day);
+  final shown =
+      sorted.takeWhile((row) => text(row, day).compareTo(from) >= 0).toList();
+  return (shown, shown.length < sorted.length);
+}

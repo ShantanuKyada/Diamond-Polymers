@@ -127,47 +127,50 @@ class ProductionResult {
 /// the cache key for the query provider.
 class ProductionFilter {
   const ProductionFilter({
-    this.from,
-    this.to,
+    this.days,
     this.machineId,
     this.operatorId,
     this.pipeTypeId,
   });
 
-  final DateTime? from;
-  final DateTime? to;
+  /// How many days, today included: 1 is today, 7 is today and the six before
+  /// it, as in Reports. A number rather than a date, because these phones are
+  /// left open and "last 7 days" chosen yesterday has to mean it today.
+  final int? days;
   final String? machineId;
   final String? operatorId;
   final String? pipeTypeId;
 
   bool get isEmpty =>
-      from == null &&
-      to == null &&
+      days == null &&
       machineId == null &&
       operatorId == null &&
       pipeTypeId == null;
 
   int get activeCount => [
-        from,
+        days,
         machineId,
         operatorId,
         pipeTypeId,
       ].where((v) => v != null).length;
 
+  /// The first day it covers, or null for any time.
+  DateTime? since(DateTime today) => days == null
+      ? null
+      : DateTime(today.year, today.month, today.day - (days! - 1));
+
   ProductionFilter copyWith({
-    DateTime? from,
-    DateTime? to,
+    int? days,
     String? machineId,
     String? operatorId,
     String? pipeTypeId,
-    bool clearDates = false,
+    bool clearDays = false,
     bool clearMachine = false,
     bool clearOperator = false,
     bool clearType = false,
   }) {
     return ProductionFilter(
-      from: clearDates ? null : (from ?? this.from),
-      to: clearDates ? null : (to ?? this.to),
+      days: clearDays ? null : (days ?? this.days),
       machineId: clearMachine ? null : (machineId ?? this.machineId),
       operatorId: clearOperator ? null : (operatorId ?? this.operatorId),
       pipeTypeId: clearType ? null : (pipeTypeId ?? this.pipeTypeId),
@@ -177,12 +180,11 @@ class ProductionFilter {
   @override
   bool operator ==(Object other) =>
       other is ProductionFilter &&
-      other.from == from &&
-      other.to == to &&
+      other.days == days &&
       other.machineId == machineId &&
       other.operatorId == operatorId &&
       other.pipeTypeId == pipeTypeId;
 
   @override
-  int get hashCode => Object.hash(from, to, machineId, operatorId, pipeTypeId);
+  int get hashCode => Object.hash(days, machineId, operatorId, pipeTypeId);
 }

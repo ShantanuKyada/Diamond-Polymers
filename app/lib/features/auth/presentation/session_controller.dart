@@ -55,6 +55,13 @@ class SessionController extends AsyncNotifier<AppUser?> {
     }
   }
 
+  /// The end of a forgotten password (A56): saves the new one and signs in.
+  /// Throws [AppException], and like [signIn] does not announce "loading".
+  Future<void> finishReset(String password) async {
+    final repository = ref.read(authRepositoryProvider);
+    state = AsyncValue.data(await repository.setNewPassword(password));
+  }
+
   /// Saves profile edits and swaps the refreshed user into the session, so
   /// every screen showing the name updates at once. Throws [AppException].
   Future<void> updateProfile({required String name, String? phone}) async {
