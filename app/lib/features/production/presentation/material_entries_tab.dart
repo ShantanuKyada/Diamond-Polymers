@@ -121,7 +121,7 @@ class _MaterialTile extends ConsumerWidget {
       ref,
       kind: EntryKind.material,
       id: entry.id,
-      entry: entry.materials,
+      entry: entry.summary,
       details: '${entry.where} · ${Fmt.relativeDay(entry.entryDate)}',
       effect: '${Fmt.quantity(entry.totalKg)} kg goes back into stock.',
     );
@@ -148,7 +148,7 @@ class _MaterialTile extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  entry.materials,
+                  entry.summary,
                   style: cancellation == null
                       ? name
                       : cancelledStyle(context, name),

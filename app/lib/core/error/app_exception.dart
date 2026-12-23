@@ -168,8 +168,25 @@ class ErrorMapper {
       );
     }
 
+    if (error is FunctionException && error is! FunctionsFetchException) {
+      // Our own functions answer with a sentence for the person. Anything else
+      // came from Supabase, which has no such function or did not let the call
+      // through to it (A57).
+      final details = error.details;
+      final said = details is Map ? details['error'] : null;
+      return AppException(
+        kind: said is String
+            ? AppErrorKind.validation
+            : AppErrorKind.notConfigured,
+        message: said is String
+            ? said
+            : 'This has not been set up in Supabase yet.',
+        technicalDetail: '$error',
+      );
+    }
+
     final text = error.toString();
-    if (_looksLikeNetworkFailure(text)) {
+    if (error is FunctionsFetchException || _looksLikeNetworkFailure(text)) {
       return AppException(
         kind: AppErrorKind.network,
         message: 'No connection. Check the network and try again.',

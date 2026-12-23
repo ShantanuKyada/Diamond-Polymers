@@ -41,6 +41,11 @@ class AppConfig {
   static const String environment =
       String.fromEnvironment('APP_ENV', defaultValue: 'development');
 
+  /// Which build this is, so a screenshot of a problem says so (A59). GitHub
+  /// numbers its builds; one made anywhere else is "dev".
+  static const String version =
+      String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
+
   /// Runs the whole UI against in-memory data, with no backend at all:
   ///
   /// ```

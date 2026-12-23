@@ -60,6 +60,7 @@ class EmployeesScreen extends ConsumerWidget {
           onAssign: person.runsMachines && person.active
               ? () => _assign(context, ref, person, assignment)
               : null,
+          onCreateLogin: () => _createLogin(context, ref, person),
           onLink: () => _link(context, ref, person),
           onEndAssignment: assignment == null
               ? null
@@ -425,9 +426,54 @@ class EmployeesScreen extends ConsumerWidget {
     }
   }
 
-  /// Attaching a login to a profile (A3). The login itself is created in the
-  /// Supabase dashboard: doing it from the app needs a service-role key, which
-  /// must never ship inside an APK (§56).
+  /// Gives somebody a login of their own (A57). The administrator tells them
+  /// both, so the password is typed in plain sight.
+  Future<void> _createLogin(
+    BuildContext context,
+    WidgetRef ref,
+    StaffMember person,
+  ) async {
+    final email = TextEditingController();
+    final password = TextEditingController();
+
+    final saved = await showEditSheet(
+      context: context,
+      title: 'Create login — ${person.name}',
+      saveLabel: 'Create login',
+      fields: (rebuild) => [
+        SheetField(
+          controller: email,
+          label: 'Email',
+          keyboardType: TextInputType.emailAddress,
+          helper: 'A real one lets them reset a forgotten password.',
+          validator: (value) => (value ?? '').contains('@')
+              ? null
+              : 'Enter the email they will sign in with',
+        ),
+        SheetField(
+          controller: password,
+          label: 'Password',
+          keyboardType: TextInputType.visiblePassword,
+          helper: 'Write it down for them. It is not shown again.',
+          validator: (value) => (value ?? '').length < 6
+              ? 'Use at least 6 characters'
+              : null,
+        ),
+      ],
+      onSave: () => ref.read(mastersRepositoryProvider).createLogin(
+            employeeCode: person.employeeCode,
+            email: email.text,
+            password: password.text,
+          ),
+    );
+
+    if (saved) {
+      ref.invalidate(staffProvider);
+      if (context.mounted) showMessage(context, '${person.name} can sign in now');
+    }
+  }
+
+  /// Attaching a login that was made in Supabase to a profile (A3).
   Future<void> _link(
     BuildContext context,
     WidgetRef ref,
@@ -477,6 +523,7 @@ class _StaffTile extends StatelessWidget {
     required this.assignment,
     required this.onEdit,
     required this.onAssign,
+    required this.onCreateLogin,
     required this.onLink,
     required this.onEndAssignment,
     required this.onSetActive,
@@ -488,6 +535,7 @@ class _StaffTile extends StatelessWidget {
 
   /// Null for anybody who does not run machines (A40).
   final VoidCallback? onAssign;
+  final VoidCallback onCreateLogin;
   final VoidCallback onLink;
   final VoidCallback? onEndAssignment;
   final VoidCallback onSetActive;
@@ -599,6 +647,7 @@ class _StaffTile extends StatelessWidget {
         onSelected: (value) => switch (value) {
           'edit' => onEdit(),
           'assign' => onAssign?.call(),
+          'login' => onCreateLogin(),
           'link' => onLink(),
           'end' => onEndAssignment?.call(),
           'active' => onSetActive(),
@@ -611,8 +660,12 @@ class _StaffTile extends StatelessWidget {
                 value: 'assign', child: Text('Usual machine')),
           if (onEndAssignment != null)
             const PopupMenuItem(value: 'end', child: Text('Clear usual machine')),
-          if (!person.hasLogin)
-            const PopupMenuItem(value: 'link', child: Text('Attach a login')),
+          if (!person.hasLogin) ...[
+            if (person.active)
+              const PopupMenuItem(value: 'login', child: Text('Create a login')),
+            const PopupMenuItem(
+                value: 'link', child: Text('Attach an existing login')),
+          ],
           const PopupMenuDivider(),
           PopupMenuItem(
             value: 'active',

@@ -5,29 +5,30 @@ factory. Flutter (Android-first) on Supabase.
 
 Two applications behind one sign-in:
 
-- **Admin** — factory-wide visibility, inventory, dispatch, master data
-- **Operator** — record production, see their own week and attendance, edit their profile
+- **Admin** — dashboard, inventory, production, dispatch and challans, wastage,
+  reports, employees and their logins, attendance, salaries, configuration
+- **Operator** — record material and production, their own entries, attendance
+  and pay
 
-> **Start with [docs/00-project-handoff.md](docs/00-project-handoff.md)** — the
-> complete current picture: what is built, what is verified, what is open, and
-> how to pick the work up.
+## Status (December 2026)
 
-## Status (September 2026)
+In use against a live Supabase project. *Build APK* makes a new app from every
+push to `main`, and *Tests* checks it. Every screen shows its version at the top
+right, which is also in the name of the download.
 
-**Every screen in the app is built** — no placeholders remain — and runs either
-against Supabase or entirely offline in demo mode. The September change request
-(bags alongside bundles, two shifts, wastage used, admin-only material entry,
-operator attendance, editable profile) is complete.
+- Database: migrations `0001`–`0025`. All of them have to be applied.
+- Tests: 300 in the app, 887 against a real Postgres.
 
-- Flutter: `flutter analyze` clean, **103 tests** passing.
-- Database: migrations `0001`–`0015` run on a real Postgres in process, **259
-  checks** passing.
-- `0015` has **not yet been applied** to the live Supabase project.
-- Git repository on `main`; not yet pushed to a remote.
+Set up once, outside the code:
 
-Module write-ups: [pipe manufacturing](docs/04-pipe-manufacturing.md),
-[payroll](docs/05-payroll.md),
-[packaging, shifts and access](docs/08-packaging-shifts-access.md).
+| | |
+|---|---|
+| Password reset emails | [docs/18-password-reset-email.md](docs/18-password-reset-email.md) |
+| Creating staff logins in the app | [docs/19-creating-logins.md](docs/19-creating-logins.md) |
+| A signing key, so that a new APK installs over the old one | [docs/14-signing-the-apk.md](docs/14-signing-the-apk.md) |
+
+Not built: attendance from the machine at the gate, correcting bag stock by
+hand, entries without internet.
 
 ## See it running in one command
 
@@ -41,15 +42,17 @@ an address containing `admin` opens the admin app. See
 
 ## Start here
 
-1. [docs/02-setup.md](docs/02-setup.md) — create the project, apply the schema,
-   link logins, run the app
-2. [docs/04-pipe-manufacturing.md](docs/04-pipe-manufacturing.md) — the
-   manufacturing loop: weights, shredding, material balance
-3. [docs/05-payroll.md](docs/05-payroll.md) — attendance and payroll: proration,
-   advances, and why pay privacy needed care
-4. [docs/01-ambiguities-and-decisions.md](docs/01-ambiguities-and-decisions.md) —
-   every place the spec was ambiguous, what was decided, and why
-5. [docs/03-phase-status.md](docs/03-phase-status.md) — phase-by-phase state
+1. [docs/02-setup.md](docs/02-setup.md) — a new Supabase project, from nothing
+2. [docs/16-going-live.md](docs/16-going-live.md) — an existing one, up to date,
+   and the APK for it
+3. [docs/08-packaging-shifts-access.md](docs/08-packaging-shifts-access.md) —
+   what was decided since September and why, up to the latest change
+4. [docs/04-pipe-manufacturing.md](docs/04-pipe-manufacturing.md) and
+   [docs/05-payroll.md](docs/05-payroll.md) — how production and pay work
+5. [docs/01-ambiguities-and-decisions.md](docs/01-ambiguities-and-decisions.md) —
+   where the specification was ambiguous, and what was decided
+6. [docs/00-project-handoff.md](docs/00-project-handoff.md) — the project as it
+   was handed over in October
 
 ## The rules the design is built around
 
@@ -67,8 +70,8 @@ the structure:
   cache can be proven correct.
 - **Nothing partially executes.** A mixture short on one material deducts none of
   the others.
-- **Nothing is overwritten.** Ledgers and entries are append-only; corrections
-  are reversing entries.
+- **Nothing is overwritten.** Ledgers and entries are append-only. A wrong entry
+  is cancelled with a reason, which reverses its stock and keeps the record.
 - **Retries are safe.** Every write RPC takes a client reference; the same
   reference returns the existing record instead of creating a second one.
 
@@ -77,9 +80,12 @@ the structure:
 ```
 app/                    Flutter application
 supabase/migrations/    schema, helpers, views, RPCs, RLS  (run in order)
-supabase/seed*.sql      demo data
+supabase/functions/     create-login, which runs inside Supabase
+supabase/checks/        read-only questions to ask a live database
+supabase/scripts/       everything since 0015 in one file, for a live database
+supabase/seed*.sql      the first master data, and samples for a demo
 supabase/tests/         runs the migrations against a real Postgres and tests them
-docs/                   decisions, setup, phase status, manufacturing
+docs/                   setup, decisions, how each part works
 ```
 
 ## Commands
@@ -94,6 +100,6 @@ flutter run --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
 ```bash
 cd supabase/tests
 npm install
-npm test                                              # 122 assertions, no network
+npm test                                              # no network needed
 DATABASE_URL="postgresql://..." npm run apply -- --seed
 ```

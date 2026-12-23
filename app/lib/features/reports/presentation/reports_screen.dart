@@ -11,6 +11,7 @@ import '../../dispatch/data/dispatch_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
+import '../../mixture/data/mixture_repository.dart';
 import '../../production/domain/production.dart';
 import '../../wastage/data/wastage_repository.dart';
 import '../data/report_data.dart';
@@ -71,6 +72,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     entries: report.production,
                     periodLabel: _periodLabel,
                   ),
+                  _MaterialSection(used: report.materialUsed),
                   _DispatchSection(dispatches: report.dispatches),
                   _WastageSection(entries: report.wastage),
                 ],
@@ -215,6 +217,40 @@ class _ProductionSection extends ConsumerWidget {
   }
 }
 
+class _MaterialSection extends StatelessWidget {
+  const _MaterialSection({required this.used});
+
+  final List<MaterialAmount> used;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader(title: 'Raw material used'),
+        Card(
+          child: used.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No raw material used in this period.'),
+                )
+              : Column(
+                  children: [
+                    for (final (i, material) in used.indexed) ...[
+                      if (i > 0) const Divider(height: 1),
+                      DataRow2(
+                        label: material.name,
+                        value: Fmt.qtyWithUnit(material.quantity, material.unit),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 class _DispatchSection extends ConsumerWidget {
   const _DispatchSection({required this.dispatches});
 
@@ -245,7 +281,7 @@ class _DispatchSection extends ConsumerWidget {
             StatTile(
               label: 'Bundles dispatched',
               value: Fmt.count(bundles),
-              icon: Icons.local_shipping_outlined,
+              icon: Icons.inventory_2_outlined,
             ),
             StatTile(
               label: 'Bags dispatched',
@@ -254,8 +290,8 @@ class _DispatchSection extends ConsumerWidget {
             ),
             StatTile(
               label: 'Vehicles',
-              value: Fmt.count(dispatches.length),
-              icon: Icons.receipt_long_outlined,
+              value: Fmt.count(vehiclesIn(dispatches)),
+              icon: Icons.local_shipping_outlined,
             ),
           ],
         ),

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/supabase/every_row.dart';
 import '../../../core/supabase/latest_days.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
@@ -94,6 +95,21 @@ class MixtureRepository {
         rows.map(MaterialEntry.from).toList(growable: false),
         hasOlder: hasOlder,
       );
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Every material entry from [from] on, for adding up.
+  Future<List<MaterialEntry>> since(DateTime from) async {
+    try {
+      final rows = await everyRow(_client
+          .from('v_mixture_entries_wide')
+          .select()
+          .gte('entry_date', Fmt.isoDate(from))
+          .order('created_at', ascending: true)
+          .order('id', ascending: true));
+      return rows.map(MaterialEntry.from).toList(growable: false);
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);
     }
@@ -204,6 +220,9 @@ final machineBatchesProvider =
   return ref.watch(mixtureRepositoryProvider).recentBatches(machineId: machineId);
 });
 
+/// How much of one raw material.
+typedef MaterialAmount = ({String name, double quantity, String? unit});
+
 /// One material entry as an administrator reads it back (A52).
 class MaterialEntry implements Cancellable {
   const MaterialEntry({
@@ -223,8 +242,8 @@ class MaterialEntry implements Cancellable {
   final String id;
   final DateTime entryDate;
 
-  /// "Raizin 40 kg · Chemical 5 kg".
-  final String materials;
+  /// What went into the machine, most of it first.
+  final List<MaterialAmount> materials;
   final double totalKg;
 
   /// Live production entries made from it, which have to be cancelled first.
@@ -238,21 +257,31 @@ class MaterialEntry implements Cancellable {
   @override
   final Cancellation? cancellation;
 
+  /// "Raizin 40 kg · Chemical 5 kg".
+  String get summary => materials.isEmpty
+      ? 'Material'
+      : [
+          for (final m in materials)
+            '${m.name} ${Fmt.qtyWithUnit(m.quantity, m.unit)}',
+        ].join(' · ');
+
   String get where =>
       [machineName, shiftName, operatorName].nonNulls.join(' · ');
 
   factory MaterialEntry.from(Map<String, dynamic> row) {
-    final lines = [
-      for (final Object? line in row['materials'] as List<dynamic>? ?? const [])
-        if (line is Map<String, dynamic>)
-          '${line['name']} ${Fmt.qtyWithUnit(MixtureBatch._kg(line['quantity']), line['unit'] as String?)}',
-    ];
-
     return MaterialEntry(
       id: row['id'] as String? ?? '',
       entryDate: DateTime.tryParse(row['entry_date'] as String? ?? '') ??
           DateTime.now(),
-      materials: lines.isEmpty ? 'Material' : lines.join(' · '),
+      materials: [
+        for (final Object? line in row['materials'] as List<dynamic>? ?? const [])
+          if (line is Map<String, dynamic>)
+            (
+              name: line['name'] as String? ?? '—',
+              quantity: MixtureBatch._kg(line['quantity']),
+              unit: line['unit'] as String?,
+            ),
+      ],
       totalKg: MixtureBatch._kg(row['total_quantity']),
       runs: MixtureBatch._kg(row['runs']).toInt(),
       createdAt: DateTime.tryParse(row['created_at'] as String? ?? '') ??

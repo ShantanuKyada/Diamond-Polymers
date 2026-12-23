@@ -380,9 +380,24 @@ class MastersRepository {
     });
   }
 
-  /// Attaches an existing Supabase login to a profile (A3). The login itself is
-  /// created in the Supabase dashboard — doing it from the app would need a
-  /// service-role key, which must never ship inside an APK (§56).
+  /// Creates a login and attaches it to a person (A57).
+  ///
+  /// By way of `supabase/functions/create-login`: creating a login takes the
+  /// project's secret key, which must never ship inside an APK (§56), so that
+  /// part runs in Supabase and checks there that an administrator is asking.
+  Future<void> createLogin({
+    required String employeeCode,
+    required String email,
+    required String password,
+  }) async {
+    await _guard(() => _client.functions.invoke('create-login', body: {
+          'employee_code': employeeCode,
+          'email': email.trim(),
+          'password': password,
+        }));
+  }
+
+  /// Attaches a login that already exists to a profile (A3).
   Future<Map<String, dynamic>> linkLogin({
     required String employeeCode,
     required String email,

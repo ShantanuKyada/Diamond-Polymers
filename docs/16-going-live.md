@@ -223,9 +223,8 @@ where  u.email = 'admin@diamondpolymers.local'
   and  p.employee_code = 'EMP-001';
 ```
 
-3. Sign in. Everybody else is added in the app under **Employees**, then given
-   a login the same way — from then on the app calls
-   `link_profile_to_auth_user()` and you never touch SQL again.
+3. Sign in. Everybody else is added in the app under **Employees**, and given a
+   login there too, once `docs/19-creating-logins.md` has been done.
 
 If somebody cannot sign in, the app says why, and
 `supabase/checks/who_can_sign_in.sql` lists every login with what stands in its

@@ -245,7 +245,7 @@ void main() {
     testWidgets('it asks for the material before anything else',
         (tester) async {
       phone(tester);
-      await open(tester, sample(), 'ravi');
+      await open(tester, sample()..mixtures.clear(), 'ravi');
       await tab(tester, 'Production');
 
       expect(find.text('Record the material first.'), findsOneWidget);
@@ -260,7 +260,7 @@ void main() {
     testWidgets('a batch recorded in the next tab is there at once',
         (tester) async {
       phone(tester);
-      final store = sample();
+      final store = sample()..mixtures.clear();
       await open(tester, store, 'ravi');
       // Visited first, so it holds the answer from before the batch.
       await tab(tester, 'Production');

@@ -97,9 +97,11 @@ class _DiamondPolymersAppState extends ConsumerState<DiamondPolymersApp>
       // A permanent, unmissable marker on every screen. Demo figures look
       // exactly like real ones, so the app has to say which it is showing
       // (§65) — otherwise a screenshot of demo data ends up in a meeting.
-      builder: (context, child) => AppConfig.demoMode
-          ? _DemoBadge(child: child ?? const SizedBox.shrink())
-          : child ?? const SizedBox.shrink(),
+      builder: (context, child) => VersionMark(
+        child: AppConfig.demoMode
+            ? _DemoBadge(child: child ?? const SizedBox.shrink())
+            : child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
@@ -189,6 +191,52 @@ class ConfigurationRequiredApp extends StatelessWidget {
   }
 }
 
+/// The version, on every screen (A59).
+///
+/// Small and pale in the strip above an app bar's title and icons, where no
+/// screen puts anything: it is for whoever reads the screenshot, not for the
+/// person working.
+class VersionMark extends StatelessWidget {
+  const VersionMark({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final edge = MediaQuery.paddingOf(context);
+
+    return Stack(
+      textDirection: TextDirection.ltr,
+      children: [
+        child,
+        Positioned(
+          top: edge.top + 1,
+          // Beside the demo ribbon, which has the corner.
+          right: edge.right + (AppConfig.demoMode ? 98 : 6),
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: Text(
+                AppConfig.version == 'dev' ? 'dev' : 'v${AppConfig.version}',
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontSize: 8,
+                  height: 1.2,
+                  fontWeight: FontWeight.w400,
+                  letterSpacing: 0,
+                  decoration: TextDecoration.none,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurfaceVariant
+                      .withValues(alpha: 0.6),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// A corner ribbon marking a build that is running on in-memory data.
 class _DemoBadge extends StatelessWidget {

@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:diamond_polymers/features/cancelling/domain/cancellation.dart';
 import 'package:diamond_polymers/features/dispatch/data/dispatch_repository.dart';
 import 'package:diamond_polymers/features/mixture/data/mixture_repository.dart';
 import 'package:diamond_polymers/features/production/data/production_repository.dart';
 import 'package:diamond_polymers/features/production/domain/production.dart';
+import 'package:diamond_polymers/features/reports/data/report_data.dart';
 import 'package:diamond_polymers/features/wastage/data/wastage_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -201,6 +203,36 @@ void main() {
     expect(history.rows.map((e) => e.machineId).toSet(), {'m1'});
     expect(history.rows, hasLength(100));
     expect(history.hasOlder, isTrue);
+  });
+
+  test('raw material used adds up every entry of the period', () async {
+    cap = 50;
+    table = [
+      for (final row in entries(10, 30))
+        {
+          ...row,
+          'materials': [
+            {'name': 'Raizin', 'quantity': 40.5, 'unit': 'kg'},
+            // Postgres sends some numerics as text.
+            {'name': 'Ink', 'quantity': '0.5', 'unit': 'litre'},
+          ],
+          if (row['id'] == '00000') 'cancelled_at': '2026-12-23T10:00:00Z',
+        },
+    ];
+    final week =
+        await MixtureRepository(client).since(DateTime(2026, 12, 17));
+    expect(week, hasLength(210));
+
+    final report = ReportData(
+      production: const [],
+      material: week.live.toList(),
+      dispatches: const [],
+      wastage: const [],
+    );
+    expect(report.materialUsed, [
+      (name: 'Raizin', quantity: 209 * 40.5, unit: 'kg'),
+      (name: 'Ink', quantity: 209 * 0.5, unit: 'litre'),
+    ]);
   });
 
   test('an operator\'s week is all of it', () async {

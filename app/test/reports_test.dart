@@ -6,6 +6,7 @@ import 'package:diamond_polymers/core/session/refresh_all.dart';
 import 'package:diamond_polymers/core/theme/app_theme.dart';
 import 'package:diamond_polymers/core/utils/formatters.dart';
 import 'package:diamond_polymers/core/widgets/panels.dart';
+import 'package:diamond_polymers/features/dispatch/presentation/dispatch_screen.dart';
 import 'package:diamond_polymers/features/masters/domain/masters.dart';
 import 'package:diamond_polymers/features/reports/presentation/reports_screen.dart';
 import 'package:flutter/material.dart';
@@ -125,6 +126,82 @@ void main() {
     expect(beside(tester, 'Patel Agro Supply'), '8 bags');
     expect(beside(tester, 'Machine 1'), '236 bundles · 28 bags');
     expect(find.text('0 bundles'), findsNothing);
+  });
+
+  testWidgets('raw material used, by material, for the period (A58)',
+      (tester) async {
+    final store = DemoStore(withSampleData: true)..mixtures.clear();
+    void used(int ago, Map<String, double> materials, {bool cancelled = false}) =>
+        store.mixtures.add({
+          'mixture_entry_id': 'm${store.mixtures.length}',
+          'entry_date': Fmt.isoDate(daysAgo(ago)),
+          'created_at': daysAgo(ago).toIso8601String(),
+          'materials': [
+            for (final MapEntry(:key, :value) in materials.entries)
+              {'name': key, 'quantity': value, 'unit': 'kg'},
+          ],
+          if (cancelled) 'cancelled_at': daysAgo(ago).toIso8601String(),
+        });
+    used(0, {'Chemical': 5, 'Raizin': 40});
+    used(6, {'Raizin': 60.5});
+    used(7, {'Color': 9});
+    used(1, {'Raizin': 1000}, cancelled: true);
+
+    String amount(String name) => tester
+        .widget<DataRow2>(find
+            .byWidgetPredicate((w) => w is DataRow2 && w.label == name)
+            .first)
+        .value;
+
+    await show(tester, store);
+    expect(find.text('Raw material used'), findsOneWidget);
+    expect(amount('Raizin'), '100.5 kg');
+    expect(amount('Chemical'), '5 kg');
+    expect(find.text('9 kg'), findsNothing);
+
+    await tester.tap(find.text('30 days'));
+    await tester.pumpAndSettle();
+    expect(find.text('9 kg'), findsOneWidget);
+
+    store.mixtures.clear();
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('No raw material used in this period.'), findsOneWidget);
+  });
+
+  testWidgets('a vehicle counts once, however many it carries for (A58)',
+      (tester) async {
+    final store = DemoStore(withSampleData: true);
+    final line = {...store.dispatchRows.first};
+    store.dispatchRows.clear();
+    for (final (i, (buyer, vehicle, ago)) in const [
+      ('ABC', 'GJ01AB1234', 0),
+      ('Shree', 'gj 01-ab 1234', 0),
+      ('Patel', 'MH12AB4471', 0),
+      ('Krishna', 'GJ01AB1234', 3),
+      ('Collected', null, 0),
+    ].indexed) {
+      store.dispatchRows.add({
+        ...line,
+        'dispatch_id': 'd$i',
+        'line_id': 'l$i',
+        'dispatch_date': Fmt.isoDate(daysAgo(ago)),
+        'created_at': daysAgo(ago).toIso8601String(),
+        'customer_name': buyer,
+        'vehicle_number': vehicle,
+      });
+    }
+    await show(tester, store);
+    expect(tile(tester, 'Vehicles'), '2');
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(demoScope(
+      store: store,
+      signedInProfileId: DemoStore.adminId,
+      child: MaterialApp(theme: AppTheme.light(), home: const DispatchScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(tile(tester, 'Vehicles'), '2');
   });
 
   testWidgets('closing stock counts bags too', (tester) async {

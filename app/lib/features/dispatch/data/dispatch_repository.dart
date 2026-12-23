@@ -56,6 +56,15 @@ class DispatchLine {
 }
 
 /// A dispatch with its lines, rebuilt from the flat `v_dispatch_lines` rows.
+/// How many different vehicles [dispatches] went out on (A58). One that carries
+/// for two customers is two dispatches and one vehicle.
+int vehiclesIn(Iterable<Dispatch> dispatches) => {
+      for (final dispatch in dispatches)
+        if (normaliseVehicle(dispatch.vehicleNumber) case final number
+            when number.isNotEmpty)
+          number,
+    }.length;
+
 class Dispatch implements Cancellable {
   const Dispatch({
     required this.id,

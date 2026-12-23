@@ -4,11 +4,11 @@
 what exists, what works, what has been verified, what is still open, and how to
 pick the work up without starting over.
 
-Last updated: 26 October 2026.
+Written 26 October 2026. What came after is in
+`docs/08-packaging-shifts-access.md` from A45 on, and in the README.
 
 The repository lives at
-https://github.com/ShantanuKyada/Diamond-Polymers (private, default branch
-`main`).
+https://github.com/ShantanuKyada/Diamond-Polymers (default branch `main`).
 
 ---
 
@@ -221,10 +221,8 @@ In rough order of importance:
    workflow (`.github/workflows/ci.yml`) runs analyze, the Flutter suite and
    the database suite on a Linux runner with no credentials, which is the
    verification path to trust.
-5. **Creating an operator login from the app.** Admin can create a profile and
-   link it to an existing login (`link_profile_to_auth_user`); creating the
-   Supabase auth user itself still happens in the Supabase dashboard. In demo
-   mode, linking a login shows a "needs the live backend" message.
+5. **Creating logins from the app** works once the `create-login` function is in
+   Supabase (`docs/19-creating-logins.md`).
 6. **DEMO DATA ribbon** is on every screen of the demo APK — deliberate, easy to
    remove if unwanted for client demos.
 7. **Demo data does not persist.** Restarting the demo app restores the seed.

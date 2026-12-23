@@ -109,6 +109,14 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
+      # What the app shows on every screen, and the APK carries in its name (A59).
+      # The last number goes up by one with each run of this workflow.
+      - name: Number this build
+        id: version
+        run: |
+          BASE=$(sed -nE 's/^version: *([0-9]+\.[0-9]+)\..*/\1/p' app/pubspec.yaml)
+          echo "name=$BASE.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
       # Signing, which decides whether the APK can UPDATE an installed one.
       #
       # Android refuses to install over an app whose signature has changed, so
@@ -193,6 +201,9 @@ jobs:
             --dart-define=SUPABASE_URL='${{ steps.config.outputs.url }}'
             --dart-define=SUPABASE_ANON_KEY='${{ steps.config.outputs.key }}'
             --dart-define=APP_ENV=production
+            --dart-define=APP_VERSION='${{ steps.version.outputs.name }}'
+            --build-name='${{ steps.version.outputs.name }}'
+            --build-number='${{ github.run_number }}'
           )
           flutter build apk --release "${DEFINES[@]}"
           flutter build apk --release --split-per-abi "${DEFINES[@]}"
@@ -200,7 +211,7 @@ jobs:
       - name: Name the artifact
         id: name
         run: |
-          NAME="diamond-polymers-${GITHUB_SHA::7}"
+          NAME="diamond-polymers-v${{ steps.version.outputs.name }}"
           # An APK that cannot update an installed one says so in its own name,
           # rather than being discovered on somebody's phone.
           if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
@@ -248,6 +259,7 @@ jobs:
             echo ""
             echo "| | |"
             echo "|---|---|"
+            echo "| Version | **v${{ steps.version.outputs.name }}**, as shown at the top of every screen |"
             echo "| Artifact | \`${{ steps.name.outputs.name }}\` |"
             echo "| Size | $SIZE |"
             echo "| Commit | \`${GITHUB_SHA::7}\` |"

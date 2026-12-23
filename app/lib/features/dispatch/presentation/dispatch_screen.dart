@@ -86,7 +86,7 @@ class DispatchScreen extends ConsumerWidget {
                     ),
                     StatTile(
                       label: 'Vehicles',
-                      value: Fmt.count(today.length),
+                      value: Fmt.count(vehiclesIn(today)),
                       icon: Icons.local_shipping_outlined,
                     ),
                   ],

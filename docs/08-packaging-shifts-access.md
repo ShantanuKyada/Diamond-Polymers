@@ -1299,6 +1299,40 @@ It needs an email account connected in Supabase once:
 `docs/18-password-reset-email.md`. Until then the app says that it cannot send
 email yet.
 
+### A57. Logins are created in the app
+
+Employees → a person → **Create a login** takes an email and a password. It used
+to take the Supabase dashboard, and then attaching the login by hand.
+
+Creating a login needs the project's secret key, which must never be in an APK
+(§56). So the app asks `supabase/functions/create-login`, an Edge Function,
+which has that key inside Supabase. It checks for itself that the caller is an
+administrator who is on the roll; does everything it can in that person's own
+name; and takes the login away again if it could not be attached. The secret key
+makes the login, and nothing else.
+
+`supabase/tests/create_login.test.mjs` runs that very file against the real
+schema. It has to be put into Supabase once: `docs/19-creating-logins.md`. Until
+then the app says that this has not been set up yet.
+
+### A58. Raw material used, and vehicles
+
+Reports shows how much of each raw material went into the machines in the
+period, from the material entries, cancelled ones left out.
+
+"Vehicles", there and on Dispatch, counted dispatches: one lorry with two
+customers was two. It now counts each vehicle number once in the period shown.
+A dispatch without a number is not counted, because there is no knowing.
+
+### A59. The version is on every screen
+
+A small pale number at the top right, `v1.0.46`, so that a screenshot of a
+problem says which build it came from. The last part goes up by one with each
+run of *Build APK*, and the download on GitHub has the same number in its name,
+so the two can be compared. An app that was not built by GitHub says `dev`.
+
+Android gets the same numbers, and shows them under App info.
+
 ### Naming
 
 One thing, one word. The admin side said **Punches** where the operator side of

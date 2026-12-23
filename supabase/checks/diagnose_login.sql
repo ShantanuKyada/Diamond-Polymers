@@ -5,7 +5,7 @@
 -- the commented block at the foot, to be run only after reading the answer.
 --
 -- The address appears literally in each section. To check somebody else,
--- replace every 'chauhanvedant34@gmail.com' below with theirs — the four
+-- replace every 'person@example.com' below with theirs — the four
 -- sections each stand alone and can be run one at a time.
 -- =============================================================================
 
@@ -28,7 +28,7 @@ select
   coalesce(to_char(u.last_sign_in_at, 'DD Mon YYYY HH24:MI'), 'never')
     as last_signed_in
 from auth.users u
-where lower(u.email) = lower('chauhanvedant34@gmail.com');
+where lower(u.email) = lower('person@example.com');
 -- No rows here means there is no such login at all. Create it under
 -- Authentication -> Users, then run the repair at the foot of this file.
 
@@ -49,7 +49,7 @@ select
 from auth.users u
 left join public.profiles p on p.auth_user_id = u.id
 left join public.employee_types t on t.id = p.employee_type_id
-where lower(u.email) = lower('chauhanvedant34@gmail.com');
+where lower(u.email) = lower('person@example.com');
 -- employee_code null  -> the login is NOT linked. Use the repair below.
 -- active false        -> the app says "This account has been deactivated".
 -- role not ADMIN      -> it signs in, but to the operator side of the app.
@@ -103,7 +103,7 @@ order by p.role::text, p.employee_code;
 --
 -- update public.profiles
 -- set auth_user_id = (select id from auth.users
---                     where lower(email) = lower('chauhanvedant34@gmail.com'))
+--                     where lower(email) = lower('person@example.com'))
 -- where employee_code = 'EMP-001';
 
 -- (b) Take the login off whoever currently holds it, then link it.
@@ -113,12 +113,12 @@ order by p.role::text, p.employee_code;
 -- update public.profiles
 -- set auth_user_id = null
 -- where auth_user_id = (select id from auth.users
---                       where lower(email) = lower('chauhanvedant34@gmail.com'))
+--                       where lower(email) = lower('person@example.com'))
 --   and employee_code <> 'EMP-001';
 --
 -- update public.profiles
 -- set auth_user_id = (select id from auth.users
---                     where lower(email) = lower('chauhanvedant34@gmail.com'))
+--                     where lower(email) = lower('person@example.com'))
 -- where employee_code = 'EMP-001';
 
 -- (c) Put Factory Admin back on the roll.

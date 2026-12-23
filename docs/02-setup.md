@@ -180,7 +180,7 @@ ticked:
 | `admin@diamondpolymers.local` | EMP-001 Factory Admin | ADMIN |
 
 That is the only one the install needs. Everybody else gets a profile in the app
-first, under **Employees**, and then a login the same way.
+first, under **Employees**, and then a login from there (`docs/19-creating-logins.md`).
 
 Then link each one. Signed in as an administrator, the app calls:
 

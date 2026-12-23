@@ -271,14 +271,6 @@ class DemoDashboardRepository implements DashboardRepository {
     final wastage = entries.fold<double>(
         0, (sum, e) => sum + (e['wastage_quantity'] as num).toDouble());
 
-    // Consumption is derived from what was produced, so the raw-material figure
-    // on the dashboard is consistent with the production figure beside it.
-    final consumed = <String, double>{
-      'Raizin': bundles * 0.82,
-      'Chemical': bundles * 0.16,
-      'Color': bundles * 0.07,
-    };
-
     return {
       'date': Fmt.isoDate(date),
       'production': {
@@ -296,10 +288,7 @@ class DemoDashboardRepository implements DashboardRepository {
         for (final m in _store.rawMaterials)
           if (m['category'] != 'RECYCLED') m,
       ],
-      'raw_consumption_today': [
-        for (final name in consumed.keys)
-          {'name': name, 'unit': 'kg', 'consumed': consumed[name]},
-      ],
+      'raw_consumption_today': _consumedToday((_) => true),
       'finished_goods': _store.finishedGoodsRows(),
       'finished_goods_total': _store.products.fold<int>(
           0, (sum, p) => sum + (p['quantity_bundles'] as int)),
@@ -339,6 +328,27 @@ class DemoDashboardRepository implements DashboardRepository {
         .fold<double>(0, (sum, w) => sum + (w['quantity'] as num).toDouble());
   }
 
+  /// What went into the machines today, by material.
+  List<Map<String, dynamic>> _consumedToday(
+      bool Function(Map<String, dynamic>) where) {
+    final iso = Fmt.isoDate(DateTime.now());
+    final byName = <String, Map<String, dynamic>>{};
+    for (final batch in _store.mixtures) {
+      if (batch['entry_date'] != iso ||
+          batch['cancelled_at'] != null ||
+          !where(batch)) {
+        continue;
+      }
+      for (final line in batch['materials'] as List<Map<String, dynamic>>) {
+        final row = byName.putIfAbsent(line['name'] as String,
+            () => {'name': line['name'], 'unit': line['unit'], 'consumed': 0});
+        row['consumed'] =
+            (row['consumed'] as num) + (line['quantity'] as num);
+      }
+    }
+    return byName.values.toList(growable: false);
+  }
+
   Map<String, dynamic> _dispatchToday() {
     final iso = Fmt.isoDate(DateTime.now());
     final rows = _store.dispatchRows.where(
@@ -371,11 +381,8 @@ class DemoDashboardRepository implements DashboardRepository {
             0, (sum, e) => sum + (e['wastage_quantity'] as num).toDouble()),
         'entry_count': mine.length,
       },
-      'consumption_today': [
-        {'name': 'Raizin', 'unit': 'kg', 'consumed': bundles * 0.82},
-        {'name': 'Chemical', 'unit': 'kg', 'consumed': bundles * 0.16},
-        {'name': 'Color', 'unit': 'kg', 'consumed': bundles * 0.07},
-      ],
+      'consumption_today':
+          _consumedToday((batch) => batch['operator_id'] == operatorId),
       'recent_production': [
         for (final entry in mine.reversed)
           {
@@ -622,6 +629,7 @@ class DemoMixtureRepository implements MixtureRepository {
         ],
         'remarks': remarks,
         'shift_name': _store.nameOf(_store.shifts, 'id', shiftId),
+        'operator_id': _store.signedInProfileId,
         'operator_name':
             _store.nameOf(_store.staff, 'id', _store.signedInProfileId ?? ''),
         'charged_kg': total,
@@ -660,18 +668,26 @@ class DemoMixtureRepository implements MixtureRepository {
         atLeast: atLeast,
       );
       return History(
-        [
-          for (final row in rows)
-            MaterialEntry.from({
-              ...row,
-              'id': row['mixture_entry_id'],
-              'total_quantity': row['charged_kg'],
-            }),
-        ],
+        rows.map(_entry).toList(growable: false),
         hasOlder: hasOlder,
       );
     });
   }
+
+  @override
+  Future<List<MaterialEntry>> since(DateTime from) => _latency(() => [
+        for (final row in _store.mixtures)
+          if ((row['entry_date'] as String).compareTo(Fmt.isoDate(from)) >= 0)
+            _entry(row),
+      ]);
+
+  /// The view names two columns differently from `v_batch_yield`, which is what
+  /// the store keeps.
+  static MaterialEntry _entry(Map<String, dynamic> row) => MaterialEntry.from({
+        ...row,
+        'id': row['mixture_entry_id'],
+        'total_quantity': row['charged_kg'],
+      });
 }
 
 // =============================================================================
@@ -1148,6 +1164,18 @@ class DemoMastersRepository implements MastersRepository {
       return {'id': profileId, 'created': id == null};
     });
   }
+
+  @override
+  Future<void> createLogin({
+    required String employeeCode,
+    required String email,
+    required String password,
+  }) =>
+      _latency(() {
+        _store.staff.firstWhere(
+                (p) => p['employee_code'] == employeeCode)['auth_user_id'] =
+            'auth-$employeeCode';
+      });
 
   @override
   Future<Map<String, dynamic>> linkLogin({

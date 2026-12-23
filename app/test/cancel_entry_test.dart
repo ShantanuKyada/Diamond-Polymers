@@ -106,7 +106,7 @@ void main() {
       // And it is no longer offered to production.
       final offered = await DemoMixtureRepository(store)
           .recentBatches(machineId: DemoStore.machine1);
-      expect(offered, isEmpty);
+      expect(offered.map((b) => b.id), isNot(contains(batch)));
     });
 
     test('production from a cancelled batch is refused', () async {
@@ -314,7 +314,7 @@ void main() {
 
     testWidgets('material has a list of its own', (tester) async {
       phone(tester);
-      final store = sample();
+      final store = sample()..mixtures.clear();
       await tester.runAsync(() => batchAndRun(store));
       await tester.runAsync(() => batchAndRun(store, bundles: 6, run: false));
       await show(tester, store, const ProductionRecordsScreen());

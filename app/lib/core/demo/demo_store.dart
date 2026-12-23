@@ -1,3 +1,4 @@
+import '../../features/masters/domain/masters.dart';
 import '../utils/formatters.dart';
 
 /// In-memory stand-in for the database, used only by demo mode.
@@ -555,9 +556,50 @@ class DemoStore {
       ) = row;
       final day = today.subtract(Duration(days: daysAgo));
       final size = pipeSizes.firstWhere((s) => s['sort_order'] == order);
+      final at = day.add(Duration(hours: hour));
+
+      // The material it was made from, charged an hour earlier and used up.
+      // Never later than now: a batch recorded in the demo is the newest.
+      final charged = at.subtract(const Duration(hours: 1));
+      final madeKg = PipeProduct.from(productFor(typeId, size['id'] as String)!)
+          .weightFor(bundles: bundles, bags: bags);
+      final chargedKg = (madeKg + scrap).ceilToDouble();
+      final chemicalKg = (chargedKg * 0.06).roundToDouble();
+      final colorKg = (chargedKg * 0.03).roundToDouble();
+      final batchId = nextId('mix');
+      mixtures.add({
+        'mixture_entry_id': batchId,
+        'entry_date': Fmt.isoDate(day),
+        'machine_id': machineId,
+        'machine_name': nameOf(machines, 'id', machineId),
+        'materials': [
+          for (final (id, kg) in [
+            (raizinId, chargedKg - chemicalKg - colorKg),
+            (chemicalId, chemicalKg),
+            (colorId, colorKg),
+          ])
+            if (kg > 0)
+              {
+                'id': id,
+                'name': materialById(id)!['name'],
+                'quantity': kg,
+                'unit': materialById(id)!['unit'],
+              },
+        ],
+        'remarks': null,
+        'shift_name': nameOf(shifts, 'id', shiftId),
+        'operator_id': operatorId,
+        'operator_name': nameOf(staff, 'id', operatorId),
+        'charged_kg': chargedKg,
+        'runs': 1,
+        'produced_kg': madeKg,
+        'wastage_kg': scrap,
+        'created_at': (charged.isAfter(now) ? now : charged).toIso8601String(),
+      });
 
       productionEntries.add({
         'id': nextId('pe'),
+        'mixture_entry_id': batchId,
         'entry_date': Fmt.isoDate(day),
         'machine_id': machineId,
         'operator_id': operatorId,
@@ -570,7 +612,7 @@ class DemoStore {
         'wastage_used': usedKg != null,
         'wastage_used_kg': usedKg,
         'remarks': null,
-        'created_at': day.add(Duration(hours: hour)).toIso8601String(),
+        'created_at': at.toIso8601String(),
       });
     }
   }

@@ -647,8 +647,7 @@ class DemoCancelRepository implements CancelRepository {
     product['quantity_bundles'] = (product['quantity_bundles'] as int) - bundles;
     product['quantity_bags'] = (product['quantity_bags'] as int? ?? 0) - bags;
 
-    // The batch it came from is that much freer again. The sample history has
-    // no batches behind it.
+    // The batch it came from is that much freer again.
     for (final batch in _store.mixtures) {
       if (batch['mixture_entry_id'] != entry['mixture_entry_id']) continue;
       batch['runs'] = (batch['runs'] as int) - 1;
