@@ -268,6 +268,14 @@ class PipeProduct {
     return bundles * bundleWeightKg + bags * bag;
   }
 
+  /// A quantity in bundles, a bag counting for its share of the pipes in one.
+  /// For ranking and comparing only: stock is never converted (A25).
+  double inBundles({int bundles = 0, int bags = 0}) =>
+      bundles +
+      (hasBagPacking && pipesPerBundle! > 0
+          ? bags * pipesPerBag! / pipesPerBundle!
+          : 0);
+
   /// The individual pipes a quantity represents, when the mapping allows it.
   int? pipesFor({int bundles = 0, int bags = 0}) {
     if (bundles > 0 && pipesPerBundle == null) return null;

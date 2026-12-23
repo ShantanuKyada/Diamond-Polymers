@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/supabase/every_row.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
@@ -131,6 +132,21 @@ class WastageRepository {
           .select()
           .order('created_at', ascending: false)
           .limit(limit);
+      return rows.map(WastageEntry.from).toList(growable: false);
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Every entry from [from] on, for adding up. [list] stops at its limit.
+  Future<List<WastageEntry>> since(DateTime from) async {
+    try {
+      final rows = await everyRow(_client
+          .from('v_wastage_entries')
+          .select()
+          .gte('entry_date', Fmt.isoDate(from))
+          .order('created_at', ascending: true)
+          .order('id', ascending: true));
       return rows.map(WastageEntry.from).toList(growable: false);
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);

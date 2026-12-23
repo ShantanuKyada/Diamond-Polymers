@@ -1229,6 +1229,23 @@ wrong one could not be found. It shows the newest hundred.
 `docs/17-applying-0025.md` applies it. Until then the app works as before and
 the cancel button answers that the database needs an update.
 
+### A53. Reports add up every entry, and bags as well as bundles
+
+Reports summed the lists the other screens show. Those stop at the newest 100
+production entries, 100 wastage entries and 200 dispatch lines, so once a period
+held more, every total was too low and nothing said so.
+
+It now has a read of its own (`since()` on the three repositories, combined in
+`reportProvider`) that goes on until it has every row. Raising the limit would
+only have moved the fault: Supabase answers with at most 1,000 rows a request
+and does not mention the rest. If a page fails the report shows the error, never
+a partial figure.
+
+The breakdowns by shift, machine, operator, product and customer show both
+counts, and closing stock does too. A day packed only in bags used to read
+"0 bundles". For the order and the bars a bag counts for its share of a bundle,
+pipe for pipe; that figure is not shown, because stock is never converted (A25).
+
 ### Naming
 
 One thing, one word. The admin side said **Punches** where the operator side of

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/error/app_exception.dart';
+import '../../../core/supabase/every_row.dart';
 import '../../../core/supabase/supabase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/presentation/session_controller.dart';
@@ -185,6 +186,21 @@ class DispatchRepository {
           .select()
           .order('created_at', ascending: false)
           .limit(limit);
+      return Dispatch.fromRows(rows);
+    } catch (error, stack) {
+      throw ErrorMapper.map(error, stack);
+    }
+  }
+
+  /// Every dispatch from [from] on, for adding up. [list] stops at its limit.
+  Future<List<Dispatch>> since(DateTime from) async {
+    try {
+      final rows = await everyRow(_client
+          .from('v_dispatch_lines')
+          .select()
+          .gte('dispatch_date', Fmt.isoDate(from))
+          .order('created_at', ascending: true)
+          .order('line_id', ascending: true));
       return Dispatch.fromRows(rows);
     } catch (error, stack) {
       throw ErrorMapper.map(error, stack);

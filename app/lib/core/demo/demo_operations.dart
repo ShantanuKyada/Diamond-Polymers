@@ -242,6 +242,13 @@ class DemoProductionRepository implements ProductionRepository {
           .toList(growable: false);
     });
   }
+
+  @override
+  Future<List<ProductionEntry>> since(DateTime from) => list(
+        filter: ProductionFilter(from: from),
+        limit: _store.productionEntries.length,
+        oldestFirst: true,
+      );
 }
 
 // =============================================================================
@@ -408,6 +415,12 @@ class DemoDispatchRepository implements DispatchRepository {
   Future<List<Dispatch>> list({int limit = 200}) async {
     return _latency(() => Dispatch.fromRows([..._store.dispatchRows]));
   }
+
+  @override
+  Future<List<Dispatch>> since(DateTime from) async => [
+        for (final dispatch in await list())
+          if (!dispatch.date.isBefore(from)) dispatch,
+      ];
 }
 
 // =============================================================================
@@ -518,6 +531,12 @@ class DemoWastageRepository implements WastageRepository {
         .map(WastageEntry.from)
         .toList(growable: false));
   }
+
+  @override
+  Future<List<WastageEntry>> since(DateTime from) async => [
+        for (final entry in await list(limit: _store.wastageRows.length))
+          if (!entry.entryDate.isBefore(from)) entry,
+      ];
 }
 
 // =============================================================================

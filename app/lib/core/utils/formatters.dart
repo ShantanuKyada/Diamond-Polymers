@@ -43,6 +43,12 @@ class Fmt {
     return '${count(n)} ${n == 1 ? 'bundle' : 'bundles'}';
   }
 
+  /// "20 bundles · 10 bags", leaving out whichever is zero.
+  static String packed(int bundles, int bags) => [
+        if (bundles != 0 || bags == 0) Fmt.bundles(bundles),
+        if (bags != 0) Fmt.bags(bags),
+      ].join(' · ');
+
   /// Money, with the factory's own currency symbol — not the phone's locale,
   /// which would show a visitor's currency for the same wages. Screens pass
   /// `currencySymbolProvider`; the default keeps simple call sites short.

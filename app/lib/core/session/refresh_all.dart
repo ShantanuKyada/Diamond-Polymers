@@ -10,6 +10,7 @@ import '../../features/masters/data/settings_values.dart';
 import '../../features/mixture/data/mixture_repository.dart';
 import '../../features/notifications/data/notification_repository.dart';
 import '../../features/production/data/production_repository.dart';
+import '../../features/reports/data/report_data.dart';
 import '../../features/staff/data/staff_repository.dart';
 import '../../features/wastage/data/wastage_repository.dart';
 
@@ -56,6 +57,7 @@ void refreshAllData(WidgetRef ref) {
     ..invalidate(machineBatchesProvider)
     ..invalidate(materialEntriesProvider)
     ..invalidate(productionRecordsProvider)
+    ..invalidate(reportProvider)
     ..invalidate(myProductionProvider)
     ..invalidate(dispatchesProvider)
     ..invalidate(wastageEntriesProvider)
@@ -80,6 +82,7 @@ void refreshAfterEntry(WidgetRef ref) {
     ..invalidate(adminDashboardProvider)
     ..invalidate(operatorDashboardProvider)
     ..invalidate(productionRecordsProvider)
+    ..invalidate(reportProvider)
     ..invalidate(myProductionProvider)
     ..invalidate(notificationsProvider);
 }

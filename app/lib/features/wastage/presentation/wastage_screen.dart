@@ -17,6 +17,7 @@ import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
 import '../../masters/presentation/widgets/entry_form.dart';
 import '../../notifications/data/notification_repository.dart';
+import '../../reports/data/report_data.dart';
 import '../data/wastage_repository.dart';
 import '../../../core/widgets/responsive.dart';
 
@@ -458,6 +459,7 @@ class _RecordWastageScreenState extends ConsumerState<RecordWastageScreen> {
       invalidateStock(ref);
       ref
         ..invalidate(wastageEntriesProvider)
+        ..invalidate(reportProvider)
         ..invalidate(adminDashboardProvider)
         ..invalidate(notificationsProvider);
 

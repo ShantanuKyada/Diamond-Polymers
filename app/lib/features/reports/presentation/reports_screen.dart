@@ -2,25 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/panels.dart';
 import '../../../core/widgets/state_views.dart';
-import '../../cancelling/domain/cancellation.dart';
 import '../../dashboard/domain/dashboard_models.dart';
 import '../../dispatch/data/dispatch_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../masters/data/masters_repository.dart';
 import '../../masters/domain/masters.dart';
-import '../../production/data/production_repository.dart';
 import '../../production/domain/production.dart';
 import '../../wastage/data/wastage_repository.dart';
+import '../data/report_data.dart';
 import '../../../core/widgets/responsive.dart';
 
 /// Reports (§49).
 ///
-/// Composed from the same reads the operational screens use rather than a
-/// parallel set of queries, so a number here can never disagree with the number
-/// on the screen it came from. The period selector drives everything at once.
+/// Adds up every live entry of the period, read for the purpose
+/// ([reportProvider]). The period selector drives everything at once.
 class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
 
@@ -31,12 +30,6 @@ class ReportsScreen extends ConsumerStatefulWidget {
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   int _days = 7;
 
-  DateTime get _from {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    return _days == 0 ? today : today.subtract(Duration(days: _days - 1));
-  }
-
   String get _periodLabel => switch (_days) {
         0 => 'Today',
         7 => 'Last 7 days',
@@ -46,19 +39,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Date-only, and no open end: a filter carrying DateTime.now() would be a
-    // different value on every build, and since it is the provider family key
-    // the screen would refetch itself in a loop.
-    final filter = ProductionFilter(from: _from);
-    final production = ref.watch(productionRecordsProvider(filter));
+    // A date without a time, so the key is the same on every build.
+    final today = ref.watch(todayProvider);
+    final from = _days == 0
+        ? today
+        : DateTime(today.year, today.month, today.day - (_days - 1));
 
     return Scaffold(
       appBar: AppBar(title: const Text('Reports')),
       body: PageBody(child: RefreshIndicator(
         onRefresh: () async {
-          ref.invalidate(productionRecordsProvider(filter));
-          ref.invalidate(dispatchesProvider);
-          ref.invalidate(wastageEntriesProvider);
+          invalidateStock(ref);
+          return ref.refresh(reportProvider(from).future);
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -69,17 +61,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               onSelect: (days) => setState(() => _days = days),
             ),
 
-            AsyncView<List<ProductionEntry>>(
-              value: production,
-              onRetry: () => ref.invalidate(productionRecordsProvider(filter)),
-              builder: (context, entries) => _ProductionSection(
-                entries: entries.live.toList(growable: false),
-                periodLabel: _periodLabel,
+            AsyncView<ReportData>(
+              value: ref.watch(reportProvider(from)),
+              onRetry: () => ref.invalidate(reportProvider(from)),
+              builder: (context, report) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _ProductionSection(
+                    entries: report.production,
+                    periodLabel: _periodLabel,
+                  ),
+                  _DispatchSection(dispatches: report.dispatches),
+                  _WastageSection(entries: report.wastage),
+                ],
               ),
             ),
-
-            _DispatchSection(from: _from),
-            _WastageSection(from: _from),
             const _ClosingStockSection(),
           ],
         ),
@@ -120,14 +116,14 @@ class _PeriodPicker extends StatelessWidget {
   }
 }
 
-class _ProductionSection extends StatelessWidget {
+class _ProductionSection extends ConsumerWidget {
   const _ProductionSection({required this.entries, required this.periodLabel});
 
   final List<ProductionEntry> entries;
   final String periodLabel;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final bundles = entries.fold<int>(0, (sum, e) => sum + e.bundleQuantity);
     final bags = entries.fold<int>(0, (sum, e) => sum + e.bagQuantity);
     final scrap =
@@ -136,12 +132,20 @@ class _ProductionSection extends StatelessWidget {
         entries.fold<double>(0, (sum, e) => sum + (e.wastageUsedKg ?? 0));
     final usedEntries = entries.where((e) => e.wastageUsed).length;
 
-    Map<String, int> groupBy(String Function(ProductionEntry) key) {
-      final totals = <String, int>{};
-      for (final entry in entries) {
-        totals[key(entry)] = (totals[key(entry)] ?? 0) + entry.bundleQuantity;
+    final sizes = _sizes(ref);
+    Widget by(String title, String Function(ProductionEntry) key) {
+      final amounts = <String, _Amount>{};
+      for (final e in entries) {
+        amounts.putIfAbsent(key(e), _Amount.new).add(
+              e.bundleQuantity,
+              e.bagQuantity,
+              sizes[(e.pipeTypeId, e.pipeSizeId)],
+            );
       }
-      return totals;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [SectionHeader(title: title), _Breakdown(amounts: amounts)],
+      );
     }
 
     return Column(
@@ -201,14 +205,10 @@ class _ProductionSection extends StatelessWidget {
             ),
           )
         else ...[
-          const SectionHeader(title: 'By shift'),
-          _Breakdown(totals: groupBy((e) => e.shiftName), unit: 'bundles'),
-          const SectionHeader(title: 'By machine'),
-          _Breakdown(totals: groupBy((e) => e.machineName), unit: 'bundles'),
-          const SectionHeader(title: 'By operator'),
-          _Breakdown(totals: groupBy((e) => e.operatorName), unit: 'bundles'),
-          const SectionHeader(title: 'By product'),
-          _Breakdown(totals: groupBy((e) => e.product), unit: 'bundles'),
+          by('By shift', (e) => e.shiftName),
+          by('By machine', (e) => e.machineName),
+          by('By operator', (e) => e.operatorName),
+          by('By product', (e) => e.product),
         ],
       ],
     );
@@ -216,115 +216,90 @@ class _ProductionSection extends StatelessWidget {
 }
 
 class _DispatchSection extends ConsumerWidget {
-  const _DispatchSection({required this.from});
+  const _DispatchSection({required this.dispatches});
 
-  final DateTime from;
+  final List<Dispatch> dispatches;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final dispatches = ref.watch(dispatchesProvider);
+    final bundles = dispatches.fold<int>(0, (sum, d) => sum + d.totalBundles);
+    final bags = dispatches.fold<int>(0, (sum, d) => sum + d.totalBags);
+
+    final sizes = _sizes(ref);
+    final byCustomer = <String, _Amount>{};
+    for (final dispatch in dispatches) {
+      final amount =
+          byCustomer.putIfAbsent(dispatch.customerName, _Amount.new);
+      for (final line in dispatch.lines) {
+        amount.add(line.bundleQuantity, line.bagQuantity,
+            sizes[(line.pipeTypeId, line.pipeSizeId)]);
+      }
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader(title: 'Dispatch'),
-        AsyncView<List<Dispatch>>(
-          value: dispatches,
-          onRetry: () => ref.invalidate(dispatchesProvider),
-          builder: (context, rows) {
-            final inPeriod = rows.live
-                .where((d) => !d.date.isBefore(from))
-                .toList(growable: false);
-            final bundles =
-                inPeriod.fold<int>(0, (sum, d) => sum + d.totalBundles);
-            final bags = inPeriod.fold<int>(0, (sum, d) => sum + d.totalBags);
-
-            final byCustomer = <String, int>{};
-            for (final dispatch in inPeriod) {
-              byCustomer[dispatch.customerName] =
-                  (byCustomer[dispatch.customerName] ?? 0) +
-                      dispatch.totalBundles;
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                StatGrid(
-                  children: [
-                    StatTile(
-                      label: 'Bundles dispatched',
-                      value: Fmt.count(bundles),
-                      icon: Icons.local_shipping_outlined,
-                    ),
-                    StatTile(
-                      label: 'Bags dispatched',
-                      value: Fmt.count(bags),
-                      icon: Icons.shopping_bag_outlined,
-                    ),
-                    StatTile(
-                      label: 'Vehicles',
-                      value: Fmt.count(inPeriod.length),
-                      icon: Icons.receipt_long_outlined,
-                    ),
-                  ],
-                ),
-                if (byCustomer.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _Breakdown(totals: byCustomer, unit: 'bundles'),
-                ],
-              ],
-            );
-          },
+        StatGrid(
+          children: [
+            StatTile(
+              label: 'Bundles dispatched',
+              value: Fmt.count(bundles),
+              icon: Icons.local_shipping_outlined,
+            ),
+            StatTile(
+              label: 'Bags dispatched',
+              value: Fmt.count(bags),
+              icon: Icons.shopping_bag_outlined,
+            ),
+            StatTile(
+              label: 'Vehicles',
+              value: Fmt.count(dispatches.length),
+              icon: Icons.receipt_long_outlined,
+            ),
+          ],
         ),
+        if (byCustomer.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _Breakdown(amounts: byCustomer),
+        ],
       ],
     );
   }
 }
 
-class _WastageSection extends ConsumerWidget {
-  const _WastageSection({required this.from});
+class _WastageSection extends StatelessWidget {
+  const _WastageSection({required this.entries});
 
-  final DateTime from;
+  final List<WastageEntry> entries;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final wastage = ref.watch(wastageEntriesProvider);
+  Widget build(BuildContext context) {
+    double sum(bool Function(WastageEntry) test) =>
+        entries.where(test).fold<double>(0, (total, w) => total + w.quantity);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader(title: 'Wastage'),
-        AsyncView<List<WastageEntry>>(
-          value: wastage,
-          onRetry: () => ref.invalidate(wastageEntriesProvider),
-          builder: (context, rows) {
-            final inPeriod =
-                rows.live.where((w) => !w.entryDate.isBefore(from)).toList();
-
-            double sum(bool Function(WastageEntry) test) => inPeriod
-                .where(test)
-                .fold<double>(0, (total, w) => total + w.quantity);
-
-            return StatGrid(
-              children: [
-                StatTile(
-                  label: 'Material loss',
-                  value: Fmt.quantity(
-                      sum((w) => w.source == WastageSource.rawMaterialLoss)),
-                  unit: 'kg',
-                  icon: Icons.delete_outline_rounded,
-                  tone: AppTheme.low,
-                ),
-                StatTile(
-                  label: 'Collected for reuse',
-                  value: Fmt.quantity(sum((w) => w.reusable)),
-                  unit: 'kg',
-                  icon: Icons.recycling_outlined,
-                  tone: AppTheme.good,
-                ),
-              ],
-            );
-          },
+        StatGrid(
+          children: [
+            StatTile(
+              label: 'Material loss',
+              value: Fmt.quantity(
+                  sum((w) => w.source == WastageSource.rawMaterialLoss)),
+              unit: 'kg',
+              icon: Icons.delete_outline_rounded,
+              tone: AppTheme.low,
+            ),
+            StatTile(
+              label: 'Collected for reuse',
+              value: Fmt.quantity(sum((w) => w.reusable)),
+              unit: 'kg',
+              icon: Icons.recycling_outlined,
+              tone: AppTheme.good,
+            ),
+          ],
         ),
       ],
     );
@@ -366,15 +341,24 @@ class _ClosingStockSection extends ConsumerWidget {
           value: finished,
           onRetry: () => ref.invalidate(finishedGoodsProvider),
           builder: (context, rows) {
-            final total = rows.fold<int>(0, (sum, r) => sum + r.bundles);
+            final bundles = rows.fold<int>(0, (sum, r) => sum + r.bundles);
+            final bags = rows.fold<int>(0, (sum, r) => sum + r.bags);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                StatTile(
-                  label: 'Finished goods on hand',
-                  value: Fmt.count(total),
-                  unit: 'bundles',
-                  icon: Icons.warehouse_outlined,
+                StatGrid(
+                  children: [
+                    StatTile(
+                      label: 'Bundles in stock',
+                      value: Fmt.count(bundles),
+                      icon: Icons.warehouse_outlined,
+                    ),
+                    StatTile(
+                      label: 'Bags in stock',
+                      value: Fmt.count(bags),
+                      icon: Icons.shopping_bag_outlined,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 Card(
@@ -382,11 +366,7 @@ class _ClosingStockSection extends ConsumerWidget {
                     children: [
                       for (final (i, item) in rows.indexed) ...[
                         if (i > 0) const Divider(height: 1),
-                        DataRow2(
-                          label: item.label,
-                          value: Fmt.count(item.bundles),
-                          trailing: StatusChip(status: item.status),
-                        ),
+                        _GoodsRow(item: item),
                       ],
                     ],
                   ),
@@ -400,28 +380,72 @@ class _ClosingStockSection extends ConsumerWidget {
   }
 }
 
-/// A ranked breakdown with proportion bars. Rank plus share answers "who and
-/// how much" faster than a table of numbers does.
-class _Breakdown extends StatelessWidget {
-  const _Breakdown({required this.totals, required this.unit});
+/// One finished product in stock. The quantity is under the name, because two
+/// figures and a status do not fit beside it.
+class _GoodsRow extends StatelessWidget {
+  const _GoodsRow({required this.item});
 
-  final Map<String, int> totals;
-  final String unit;
+  final FinishedGoodsStock item;
 
   @override
   Widget build(BuildContext context) {
-    if (totals.isEmpty) {
-      return const Card(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('Nothing to report for this period.'),
-        ),
-      );
-    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.label, style: Theme.of(context).textTheme.bodyLarge),
+                const SizedBox(height: 2),
+                Text(
+                  Fmt.packed(item.bundles, item.bags),
+                  style: AppTheme.numeric(context, size: 14),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          StatusChip(status: item.status),
+        ],
+      ),
+    );
+  }
+}
 
-    final entries = totals.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final max = entries.first.value;
+/// The products, by type and size, for judging a bag against a bundle.
+Map<(String, String), PipeProduct> _sizes(WidgetRef ref) => {
+      for (final product in ref.watch(productsProvider).value ?? const [])
+        (product.pipeTypeId, product.pipeSizeId): product,
+    };
+
+/// Bundles and bags added up side by side, and how much they come to together
+/// for the bar and the order. Only the two counts are ever shown.
+class _Amount {
+  int bundles = 0;
+  int bags = 0;
+  double size = 0;
+
+  void add(int bundles, int bags, PipeProduct? product) {
+    this.bundles += bundles;
+    this.bags += bags;
+    size += product?.inBundles(bundles: bundles, bags: bags) ?? bundles;
+  }
+}
+
+/// A ranked breakdown with proportion bars. Rank plus share answers "who and
+/// how much" faster than a table of numbers does.
+class _Breakdown extends StatelessWidget {
+  const _Breakdown({required this.amounts});
+
+  final Map<String, _Amount> amounts;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = amounts.entries.toList()
+      ..sort((a, b) => b.value.size.compareTo(a.value.size));
+    final max = entries.first.value.size;
 
     return Card(
       child: Column(
@@ -435,10 +459,15 @@ class _Breakdown extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text(entry.key)),
-                      Text(
-                        '${Fmt.count(entry.value)} $unit',
-                        style: AppTheme.numeric(context, size: 15),
+                      Expanded(flex: 2, child: Text(entry.key)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
+                        child: Text(
+                          Fmt.packed(entry.value.bundles, entry.value.bags),
+                          textAlign: TextAlign.end,
+                          style: AppTheme.numeric(context, size: 15),
+                        ),
                       ),
                     ],
                   ),
@@ -446,7 +475,7 @@ class _Breakdown extends StatelessWidget {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),
                     child: LinearProgressIndicator(
-                      value: max == 0 ? 0 : entry.value / max,
+                      value: max == 0 ? 0 : entry.value.size / max,
                       minHeight: 6,
                       backgroundColor:
                           Theme.of(context).colorScheme.surfaceContainerHighest,

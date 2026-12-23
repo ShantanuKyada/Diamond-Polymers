@@ -132,6 +132,9 @@ void main() {
     expect(find.text('By machine'), findsOneWidget);
     expect(find.text('By operator'), findsOneWidget);
     expect(find.text('Dispatch'), findsWidgets);
+
+    await tester.scrollUntilVisible(find.text('Closing stock'), 400,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('Closing stock'), findsOneWidget);
   });
 
